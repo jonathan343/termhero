@@ -1,0 +1,20 @@
+[project]
+name = "termhero"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "jonathan343", email = "jonathangee09@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "miniaudio>=1.73",
+    "numpy>=2.5.5",
+]
+
+[project.scripts]
+termhero = "termhero:main"
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"

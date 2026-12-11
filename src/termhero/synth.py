@@ -1,0 +1,176 @@
+"""Procedurally generated demo song.
+
+The music and the chart come out of the same note list, so they are in sync by
+construction and there is nothing to license or download. The backing track and
+the lead (the part the player "plays") are rendered as separate stems so the
+lead can be muted on a miss.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from .chart import Note
+
+SR = 44100
+
+# A minor pentatonic over two octaves, as semitone offsets from A3 (MIDI 57).
+# Ten degrees map onto five lanes: lane = degree // 2, so higher pitch = further right.
+PENTATONIC = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22]
+LEAD_BASE_MIDI = 57
+PROGRESSION_ROOTS = [45, 41, 48, 43]  # Am F C G (bass, MIDI)
+
+# Rhythm patterns per bar in eighth-note units; each sums to 8.
+TIERS = [
+    [[2, 2, 2, 2], [4, 2, 2], [2, 2, 4], [8], [2, 2, 2, 2]],
+    [[2, 1, 1, 2, 2], [1, 1, 2, 1, 1, 2], [2, 2, 1, 1, 2], [4, 2, 1, 1], [3, 3, 2]],
+    [[1, 1, 1, 1, 2, 2], [1, 1, 1, 1, 1, 1, 2], [3, 3, 2], [1, 1, 2, 4], [2, 1, 1, 1, 1, 2]],
+    [[1] * 8, [1, 1, 1, 1, 1, 1, 2], [2, 1, 1, 4], [1, 1, 2, 1, 1, 2]],
+]
+
+
+@dataclass
+class Song:
+    title: str
+    bpm: float
+    backing: np.ndarray  # float32 mono
+    lead: np.ndarray  # float32 mono
+    notes: list[Note]
+
+    @property
+    def duration(self) -> float:
+        return len(self.backing) / SR
+
+
+def _midi_hz(m: float) -> float:
+    return 440.0 * 2 ** ((m - 69) / 12)
+
+
+def _add(buf: np.ndarray, start_s: float, sig: np.ndarray) -> None:
+    i = int(round(start_s * SR))
+    if i >= len(buf):
+        return
+    j = min(len(buf), i + len(sig))
+    buf[i:j] += sig[: j - i]
+
+
+def _env(n: int, attack: float, release: float) -> np.ndarray:
+    e = np.ones(n, np.float32)
+    a = min(n, int(attack * SR))
+    r = min(n - a, int(release * SR))
+    if a:
+        e[:a] = np.linspace(0, 1, a, endpoint=False)
+    if r:
+        e[n - r :] *= np.linspace(1, 0, r)
+    return e
+
+
+def _square(freq: float, n: int) -> np.ndarray:
+    # Band-limited-ish square from odd harmonics: softer than a naive square.
+    t = np.arange(n, dtype=np.float32) / SR
+    out = np.zeros(n, np.float32)
+    for k in (1, 3, 5, 7, 9):
+        if freq * k > SR / 2.5:
+            break
+        out += np.sin(2 * np.pi * freq * k * t) / k
+    return out
+
+
+def _kick() -> np.ndarray:
+    n = int(0.18 * SR)
+    t = np.arange(n) / SR
+    f = 45 + 110 * np.exp(-t * 30)
+    return (np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 14)).astype(np.float32)
+
+
+def _snare(rng: np.random.Generator) -> np.ndarray:
+    n = int(0.14 * SR)
+    t = np.arange(n) / SR
+    noise = rng.uniform(-1, 1, n) * np.exp(-t * 28)
+    tone = np.sin(2 * np.pi * 185 * t) * np.exp(-t * 35)
+    return (0.55 * noise + 0.45 * tone).astype(np.float32)
+
+
+def _hat(rng: np.random.Generator) -> np.ndarray:
+    n = int(0.04 * SR)
+    t = np.arange(n) / SR
+    noise = np.diff(rng.uniform(-1, 1, n + 1))  # crude high-pass
+    return (noise * np.exp(-t * 90) * 0.5).astype(np.float32)
+
+
+def _bass(freq: float, length: float) -> np.ndarray:
+    n = int(length * SR)
+    t = np.arange(n) / SR
+    tri = 2 * np.abs(2 * ((t * freq) % 1.0) - 1) - 1
+    return (tri * _env(n, 0.004, 0.03)).astype(np.float32)
+
+
+def _lead_note(midi: float, length: float, sustain: bool) -> np.ndarray:
+    n = int(length * SR)
+    t = np.arange(n) / SR
+    sig = _square(_midi_hz(midi), n)
+    decay = np.exp(-t * (1.2 if sustain else 6.0)) * 0.7 + 0.3
+    return (sig * decay * _env(n, 0.004, 0.04)).astype(np.float32)
+
+
+def demo_song(bpm: float = 140.0, seed: int = 7) -> Song:
+    rng = np.random.default_rng(seed)
+    beat = 60.0 / bpm
+    eighth = beat / 2
+    bar = beat * 4
+    intro_bars, melody_bars, outro_bars = 2, 32, 2
+    total_bars = intro_bars + melody_bars + outro_bars
+    n = int((total_bars * bar + 1.0) * SR)
+    backing = np.zeros(n, np.float32)
+    lead = np.zeros(n, np.float32)
+
+    kick, snare = _kick(), _snare(rng)
+    for b in range(total_bars):
+        t0 = b * bar
+        root = PROGRESSION_ROOTS[b % 4]
+        for i in range(4):
+            _add(backing, t0 + i * beat, kick * 0.9)
+            if i in (1, 3):
+                _add(backing, t0 + i * beat, snare * 0.5)
+        for i in range(8):
+            _add(backing, t0 + i * eighth, _hat(rng) * 0.6)
+            if b >= intro_bars:
+                _add(backing, t0 + i * eighth, _bass(_midi_hz(root), eighth * 0.9) * 0.35)
+
+    notes: list[Note] = []
+    degree = 4
+    for mb in range(melody_bars):
+        t = (intro_bars + mb) * bar
+        tier = TIERS[min(mb // 8, len(TIERS) - 1)]
+        pattern = tier[int(rng.integers(len(tier)))]
+        if mb == melody_bars - 1:
+            pattern = [8]  # end on a long note
+        for k, units in enumerate(pattern):
+            degree += int(rng.choice([-2, -1, -1, 1, 1, 2]))
+            if degree < 0:
+                degree = -degree
+            if degree > 9:
+                degree = 18 - degree
+            if mb == melody_bars - 1:
+                degree = 0
+            length = units * eighth
+            sustain = units >= 4
+            lane = degree // 2
+            dur = length - eighth * 0.5 if sustain else 0.0
+            chart_lanes = [(lane, degree)]
+            # Occasional two-note chord on the first note of every other bar.
+            if mb >= 8 and k == 0 and mb % 2 == 1 and units >= 2:
+                other = lane + 2 if lane <= 2 else lane - 2
+                chart_lanes.append((other, other * 2 + degree % 2))
+            for ln, deg in chart_lanes:
+                notes.append(Note(time=t, lane=ln, dur=dur))
+                sig = _lead_note(LEAD_BASE_MIDI + PENTATONIC[deg], length * 0.95, sustain)
+                _add(lead, t, sig * (0.6 if len(chart_lanes) > 1 else 1.0))
+            t += length
+
+    backing *= 0.55 / max(1e-6, float(np.abs(backing).max()))
+    lead *= 0.40 / max(1e-6, float(np.abs(lead).max()))
+    notes.sort(key=lambda x: (x.time, x.lane))
+    return Song(title="Pentatonic Panic (generated)", bpm=bpm, backing=backing, lead=lead, notes=notes)
