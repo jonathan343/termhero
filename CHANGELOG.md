@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.0
+
+### Features
+* Add songs to your library with termhero add, from .sng files, .zip archives (including packs of many songs) and song folders. Each song is checked before it's added, and the summary explains any that were skipped.
+* Add songs from the song list: drop a .sng file, .zip archive or song folder onto the terminal, or press A and type a path. Pasted text no longer acts as key presses.
+
 ## v0.2.0
 
 ### Enhancements
