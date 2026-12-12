@@ -1,0 +1,15 @@
+{
+  "schema-version": "0.2",
+  "changes": [
+    {
+      "type": "feature",
+      "category": "gameplay",
+      "description": "Add star power: hit every note in a marked phrase to charge the meter, then press Enter to double your multiplier, up to \u00d78. Songs whose charts don't mark star power get phrases generated."
+    },
+    {
+      "type": "feature",
+      "category": "platform",
+      "description": "Add Windows support. termhero runs in Windows Terminal and the classic console on Windows 10 or newer, and held notes work in every Windows terminal because the console reports key releases."
+    }
+  ]
+}
