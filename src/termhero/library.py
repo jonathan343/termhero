@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,9 @@ from .formats.oggfix import is_ogg_opus, repair_opus_granules
 from .formats.sng import SngPackage
 
 AUDIO_EXTS = (".opus", ".ogg", ".mp3", ".wav", ".flac")
+MAX_TEXT_FILE = 1 << 20  # song.ini
+MAX_CHART_FILE = 32 << 20  # notes.chart / notes.mid
+MAX_AUDIO_FILE = 512 << 20
 STEMS = [
     "song", "guitar", "bass", "rhythm", "keys",
     "drums", "drums_1", "drums_2", "drums_3", "drums_4",
@@ -51,15 +55,30 @@ def default_song_dirs() -> list[Path]:
 # -- sources: a song folder or an .sng, behind one interface ------------------
 
 
+def read_regular_file(path: Path, limit: int) -> bytes:
+    """Read a file only if it is a regular file (not a FIFO or device) within the size limit."""
+    st = path.stat()  # follows symlinks, so the target is what gets checked
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"{path.name} is not a regular file")
+    if st.st_size > limit:
+        raise ValueError(f"{path.name} is too large ({st.st_size >> 20} MB)")
+    with open(path, "rb") as f:
+        return f.read(limit + 1)[:limit]
+
+
+def _read_ini(path: Path) -> dict[str, str]:
+    return parse_ini(read_regular_file(path, MAX_TEXT_FILE))
+
+
 class FolderSource:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.files = {p.name.lower(): p for p in path.iterdir() if p.is_file()}
         ini = self.files.get("song.ini")
-        self.metadata = parse_ini(ini.read_bytes()) if ini else {}
+        self.metadata = _read_ini(ini) if ini else {}
 
-    def read(self, name: str) -> bytes:
-        return self.files[name.lower()].read_bytes()
+    def read(self, name: str, limit: int = MAX_AUDIO_FILE) -> bytes:
+        return read_regular_file(self.files[name.lower()], limit)
 
 
 class SngSource:
@@ -68,7 +87,10 @@ class SngSource:
         self.files = self.pkg.files
         self.metadata = self.pkg.metadata
 
-    def read(self, name: str) -> bytes:
+    def read(self, name: str, limit: int = MAX_AUDIO_FILE) -> bytes:
+        size = self.pkg.size(name)
+        if size > limit:
+            raise ValueError(f"{name} is too large ({size >> 20} MB)")
         return self.pkg.read(name)
 
 
@@ -128,6 +150,8 @@ def scan(paths: list[Path]) -> tuple[list[SongEntry], list[str]]:
 
     def add_sng(p: Path) -> None:
         try:
+            if not p.is_file():  # skip FIFOs and devices, which would block or never end
+                raise ValueError("not a regular file")
             entries.append(_entry_from_meta(p, "sng", SngPackage(p, read_index=False).metadata))
         except (OSError, ValueError) as e:
             errors.append(f"{p.name}: {e}")
@@ -146,8 +170,8 @@ def scan(paths: list[Path]) -> tuple[list[SongEntry], list[str]]:
                 meta = {}
                 if "song.ini" in lower:
                     try:
-                        meta = parse_ini((d / lower["song.ini"]).read_bytes())
-                    except OSError as e:
+                        meta = _read_ini(d / lower["song.ini"])
+                    except (OSError, ValueError) as e:
                         errors.append(f"{d.name}: {e}")
                 entries.append(_entry_from_meta(d, "folder", meta))
             for f in sorted(filenames):
@@ -177,7 +201,7 @@ def prepare(entry: SongEntry) -> PreparedSong:
     name = find_chart_file(source.files)
     if name is None:
         raise ValueError("no notes.chart or notes.mid found")
-    data = source.read(name)
+    data = source.read(name, MAX_CHART_FILE)
     if name.endswith(".mid"):
         cutoff = int(ini_float(source.metadata, "sustain_cutoff_threshold", -1))
         chart = parse_midi(data, sustain_cutoff=cutoff)

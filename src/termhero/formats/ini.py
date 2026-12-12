@@ -6,6 +6,8 @@ keys, odd encodings and values containing `%`, `=` or `;`.
 
 from __future__ import annotations
 
+import math
+
 from . import decode_text
 
 
@@ -27,7 +29,9 @@ def parse_ini(data: bytes | str) -> dict[str, str]:
 
 
 def ini_float(meta: dict[str, str], key: str, default: float = 0.0) -> float:
+    """A finite float from the metadata, else default (rejects junk, NaN and infinity)."""
     try:
-        return float(meta.get(key, default))
+        value = float(meta.get(key, default))
     except ValueError:
         return default
+    return value if math.isfinite(value) else default

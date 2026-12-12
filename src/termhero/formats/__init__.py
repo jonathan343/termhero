@@ -8,7 +8,7 @@ import re
 def decode_text(data: bytes) -> str:
     """Decode chart/ini text: UTF-8 (with or without BOM), UTF-16 with BOM, else Latin-1."""
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16")
+        return data.decode("utf-16", "replace")
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
