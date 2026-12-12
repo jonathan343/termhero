@@ -4,43 +4,69 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="termhero", description="Terminal rhythm game prototype.")
-    sub = parser.add_subparsers(dest="cmd")
-    play = sub.add_parser("play", help="play the generated demo song (default)")
-    for p in (parser, play):
-        p.add_argument("--offset", type=float, default=0.0, help="audio offset in ms (positive = audio heard later)")
-        p.add_argument("--speed", type=float, default=1.6, help="seconds a gem is on screen (lower = faster)")
-        p.add_argument("--no-kitty", action="store_true", help="force legacy tap-only input")
-        p.add_argument("--autoplay", action="store_true", help="hit every note automatically (debug)")
-        p.add_argument("--null-audio", action="store_true", help="silent null audio backend (debug)")
-        p.add_argument("--seed", type=int, default=7, help="seed for the generated song")
-    kt = sub.add_parser("keytest", help="show raw key press/repeat/release events from your terminal")
-    kt.add_argument("--no-kitty", action="store_true")
-    args = parser.parse_args()
+    argv = sys.argv[1:]
+    if argv[:1] == ["keytest"]:
+        kt = argparse.ArgumentParser(prog="termhero keytest", description="Show raw key events from your terminal.")
+        kt.add_argument("--no-kitty", action="store_true", help="don't enable the kitty keyboard protocol")
+        args = kt.parse_args(argv[1:])
+        _require_tty()
+        from .term import keytest
 
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
-        sys.exit("termhero needs an interactive terminal")
-
-    from .term import Terminal, keytest
-
-    if args.cmd == "keytest":
         keytest(use_kitty=not args.no_kitty)
         return
 
-    from .game import Game
-    from .synth import demo_song
+    parser = argparse.ArgumentParser(
+        prog="termhero",
+        description="Terminal rhythm game. Plays Clone Hero songs (folders or .sng) and a built-in demo.",
+        epilog="Other commands: `termhero keytest` shows which key events your terminal reports.",
+    )
+    parser.add_argument(
+        "paths", nargs="*", type=Path,
+        help="song folders, .sng files, or directories of them "
+        "(default: $TERMHERO_SONGS, ~/.termhero/songs, ~/Clone Hero/Songs, ~/Documents/Clone Hero/Songs)",
+    )  # fmt: skip
+    parser.add_argument("--offset", type=float, default=0.0, help="audio offset in ms (positive = audio heard later)")
+    parser.add_argument("--speed", type=float, default=1.6, help="seconds a gem is on screen (lower = faster)")
+    parser.add_argument("--no-kitty", action="store_true", help="force legacy tap-only input")
+    parser.add_argument("--autoplay", action="store_true", help="hit every note automatically (debug)")
+    parser.add_argument("--null-audio", action="store_true", help="silent null audio backend (debug)")
+    args = parser.parse_args(argv)
+    _require_tty()
 
-    print("generating song…", flush=True)
-    song = demo_song(seed=args.seed)
+    from .game import Game
+    from .library import SongEntry, default_song_dirs, scan
+    from .synth import demo_song
+    from .term import Terminal
+
+    dirs = args.paths or default_song_dirs()
+    missing = [str(p) for p in args.paths if not p.exists()]
+    if missing:
+        sys.exit(f"termhero: not found: {', '.join(missing)}")
+    if dirs:
+        print(f"scanning {', '.join(str(d) for d in dirs)}…", flush=True)
+    entries, errors = scan(dirs)
+    demo = SongEntry(path=None, kind="demo", name="Pentatonic Panic", artist="termhero (generated demo)")
+    home = str(Path.home())
+    shown = [str(d).replace(home, "~", 1) for d in dirs]
+
     with Terminal(use_kitty=not args.no_kitty) as term:
         Game(
             term,
-            song,
+            [demo, *entries],
+            demo=demo_song,
+            song_dirs=shown,
+            scan_errors=errors,
             offset_ms=args.offset,
             lookahead=args.speed,
             autoplay=args.autoplay,
             null_audio=args.null_audio,
         ).run()
+
+
+def _require_tty() -> None:
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        sys.exit("termhero needs an interactive terminal")

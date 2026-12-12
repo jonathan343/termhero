@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import helpers
+from termhero.library import load, prepare, scan
+
+
+@pytest.fixture(scope="module")
+def demo():
+    return helpers.song()
+
+
+def test_scan_finds_folders_and_sng(tmp_path, demo):
+    helpers.write_folder(tmp_path / "Rock" / "Folder Song", demo, stems="wav")
+    helpers.write_sng_file(tmp_path / "Rock" / "packed.sng", demo)
+    (tmp_path / "Rock" / "broken.sng").write_bytes(b"junk")
+    (tmp_path / "not a song").mkdir()
+    entries, errors = scan([tmp_path])
+    assert sorted((e.kind, e.artist) for e in entries) == [("folder", "Test Band"), ("sng", "Sng Band")]
+    assert len(errors) == 1 and "broken.sng" in errors[0]
+
+
+@pytest.mark.parametrize("chart", ["chart", "mid"])
+def test_load_folder_decodes_and_resamples(tmp_path, demo, chart):
+    d = helpers.write_folder(tmp_path / "song", demo, chart=chart)  # song.ogg 44.1k + guitar.opus 48k
+    (entry,), _ = scan([d])
+    prepared = prepare(entry)
+    assert prepared.tracks == {("guitar", "expert"): len(demo.notes)}
+    song = load(prepared, "guitar", "expert")
+    assert song.sample_rate == 44100
+    assert song.lead is not None and song.lead.shape == song.backing.shape
+    assert abs(len(song.backing) - len(demo.backing)) < 44100 * 0.05  # opus pre-skip/padding tolerance
+    assert song.title == "Pentatonic Panic" and song.artist == "Test Band"
+    assert np.abs(song.backing).max() <= 1.0
+
+
+def test_load_sng(tmp_path, demo):
+    (entry,), _ = scan([helpers.write_sng_file(tmp_path / "x.sng", demo)])
+    song = load(prepare(entry), "guitar", "expert")
+    assert len(song.notes) == len(demo.notes)
+    assert np.allclose(song.backing[:44100], demo.backing[:44100], atol=1e-4)
+
+
+def test_delay_shifts_notes_and_reload_is_idempotent(tmp_path, demo):
+    d = helpers.write_folder(tmp_path / "s", demo, stems="wav", ini_extra="delay = 250\n")
+    (entry,), _ = scan([d])
+    prepared = prepare(entry)
+    first = load(prepared, "guitar", "expert")
+    second = load(prepared, "guitar", "expert")
+    for a, b, e in zip(first.notes, second.notes, demo.notes):
+        assert a.time == pytest.approx(e.time + 0.25, abs=1e-6)
+        assert b.time == pytest.approx(a.time)
+    assert first.beat_lines[0][0] == pytest.approx(0.25)
+
+
+def test_bass_uses_rhythm_stem_when_no_bass_stem(tmp_path, demo):
+    d = tmp_path / "b"
+    helpers.write_folder(d, demo, stems="wav")
+    (d / "guitar.wav").rename(d / "rhythm.wav")
+    (d / "notes.chart").write_text(helpers.chart_text(demo, section="ExpertDoubleBass"))
+    (entry,), _ = scan([d])
+    song = load(prepare(entry), "bass", "expert")
+    assert song.lead is not None and np.allclose(song.lead[:1000], demo.lead[:1000], atol=1e-4)
+
+
+def test_missing_audio_is_a_clear_error(tmp_path, demo):
+    d = tmp_path / "noaudio"
+    d.mkdir()
+    (d / "notes.chart").write_text(helpers.chart_text(demo))
+    (entry,), _ = scan([d])
+    with pytest.raises(ValueError, match="no audio"):
+        load(prepare(entry), "guitar", "expert")

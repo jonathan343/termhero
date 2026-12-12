@@ -1,16 +1,30 @@
-"""Format-agnostic chart model: every chart source converts to a list of Notes."""
+"""Format-agnostic chart model: every chart source converts to a Song of Notes."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from bisect import bisect_right
+from dataclasses import dataclass, field
+
+import numpy as np
 
 PENDING, HIT, MISSED = 0, 1, 2
+OPEN_LANE = 5  # strum with no frets held; played with the space bar
+
+# key -> (label, .chart section suffix, .mid track names, audio stems that carry this part)
+INSTRUMENTS: dict[str, tuple[str, str, tuple[str, ...], tuple[str, ...]]] = {
+    "guitar": ("Guitar", "Single", ("PART GUITAR", "T1 GEMS"), ("guitar",)),
+    "bass": ("Bass", "DoubleBass", ("PART BASS",), ("bass", "rhythm")),
+    "rhythm": ("Rhythm", "DoubleRhythm", ("PART RHYTHM",), ("rhythm",)),
+    "coop": ("Guitar Co-op", "DoubleGuitar", ("PART GUITAR COOP",), ("guitar",)),
+    "keys": ("Keys", "Keyboard", ("PART KEYS",), ("keys",)),
+}
+DIFFICULTIES = ["expert", "hard", "medium", "easy"]
 
 
 @dataclass
 class Note:
     time: float  # seconds from song start
-    lane: int  # 0..4
+    lane: int  # 0..4 frets, 5 = open
     dur: float = 0.0  # sustain length in seconds; 0 = tap note
 
     # Runtime state, reset per play.
@@ -24,3 +38,83 @@ class Note:
         self.err = 0.0
         self.holding = False
         self.sustain_end_state = ""
+
+
+class TempoMap:
+    """Converts ticks to seconds given tempo changes (microseconds per quarter note)."""
+
+    def __init__(
+        self,
+        resolution: int,
+        tempos: list[tuple[int, float]],
+        time_sigs: list[tuple[int, int, int]] | None = None,
+    ) -> None:
+        self.resolution = resolution
+        by_tick: dict[int, float] = {}
+        for tick, us in sorted(tempos):
+            if us > 0:
+                by_tick[tick] = us
+        if 0 not in by_tick:
+            by_tick[0] = 500_000.0  # 120 BPM default
+        self.ticks = sorted(by_tick)
+        self.us = [by_tick[t] for t in self.ticks]
+        self.secs = [0.0]
+        for i in range(1, len(self.ticks)):
+            self.secs.append(self.secs[-1] + (self.ticks[i] - self.ticks[i - 1]) * self.us[i - 1] / 1e6 / resolution)
+        # (tick, numerator, denominator exponent); default 4/4.
+        sigs = {t: (n, d) for t, n, d in sorted(time_sigs or []) if n > 0}
+        sigs.setdefault(0, (4, 2))
+        self.time_sigs = [(t, *sigs[t]) for t in sorted(sigs)]
+
+    def seconds(self, tick: float) -> float:
+        i = bisect_right(self.ticks, tick) - 1
+        return self.secs[i] + (tick - self.ticks[i]) * self.us[i] / 1e6 / self.resolution
+
+    def beat_lines(self, end_tick: int) -> list[tuple[float, bool]]:
+        """(time, is_bar_start) for every beat up to end_tick."""
+        lines: list[tuple[float, bool]] = []
+        for i, (start, num, exp) in enumerate(self.time_sigs):
+            stop = self.time_sigs[i + 1][0] if i + 1 < len(self.time_sigs) else end_tick
+            step = self.resolution * 4 / (2**exp)
+            k = 0
+            tick = float(start)
+            while tick < stop:
+                lines.append((self.seconds(tick), k % num == 0))
+                tick += step
+                k += 1
+        return lines
+
+
+@dataclass
+class ParsedChart:
+    """What a chart file (.chart or .mid) yields before audio is attached."""
+
+    tempo: TempoMap
+    tracks: dict[tuple[str, str], list[Note]]  # (instrument, difficulty) -> notes
+    end_tick: int
+    metadata: dict[str, str] = field(default_factory=dict)  # lowercase keys
+    offset: float = 0.0  # seconds; positive = notes later relative to audio
+
+
+@dataclass
+class Song:
+    title: str
+    artist: str
+    notes: list[Note]
+    beat_lines: list[tuple[float, bool]]
+    backing: np.ndarray  # float32, shape (frames, 2)
+    lead: np.ndarray | None  # float32, shape (frames, 2): the stem muted on a miss
+    sample_rate: int
+    charter: str = ""
+    instrument: str = "guitar"
+    difficulty: str = "expert"
+
+    @property
+    def duration(self) -> float:
+        audio = len(self.backing) / self.sample_rate
+        last = max((n.time + n.dur for n in self.notes), default=0.0)
+        return max(audio, last + 1.0)
+
+    @property
+    def track_label(self) -> str:
+        return f"{INSTRUMENTS[self.instrument][0]} · {self.difficulty.title()}"

@@ -8,11 +8,9 @@ lead can be muted on a miss.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import numpy as np
 
-from .chart import Note
+from .chart import Note, Song
 
 SR = 44100
 
@@ -29,19 +27,6 @@ TIERS = [
     [[1, 1, 1, 1, 2, 2], [1, 1, 1, 1, 1, 1, 2], [3, 3, 2], [1, 1, 2, 4], [2, 1, 1, 1, 1, 2]],
     [[1] * 8, [1, 1, 1, 1, 1, 1, 2], [2, 1, 1, 4], [1, 1, 2, 1, 1, 2]],
 ]
-
-
-@dataclass
-class Song:
-    title: str
-    bpm: float
-    backing: np.ndarray  # float32 mono
-    lead: np.ndarray  # float32 mono
-    notes: list[Note]
-
-    @property
-    def duration(self) -> float:
-        return len(self.backing) / SR
 
 
 def _midi_hz(m: float) -> float:
@@ -173,4 +158,12 @@ def demo_song(bpm: float = 140.0, seed: int = 7) -> Song:
     backing *= 0.55 / max(1e-6, float(np.abs(backing).max()))
     lead *= 0.40 / max(1e-6, float(np.abs(lead).max()))
     notes.sort(key=lambda x: (x.time, x.lane))
-    return Song(title="Pentatonic Panic (generated)", bpm=bpm, backing=backing, lead=lead, notes=notes)
+    return Song(
+        title="Pentatonic Panic",
+        artist="termhero (generated demo)",
+        notes=notes,
+        beat_lines=[(i * beat, i % 4 == 0) for i in range(total_bars * 4 + 1)],
+        backing=np.ascontiguousarray(np.column_stack([backing, backing])),
+        lead=np.ascontiguousarray(np.column_stack([lead, lead])),
+        sample_rate=SR,
+    )

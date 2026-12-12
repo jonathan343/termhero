@@ -6,27 +6,44 @@ A terminal rhythm game spike. It exists to test the risky parts before building 
 2. **Key press and release in the terminal**: kitty keyboard protocol, with a tap-only fallback (`term.py`).
 3. **Smooth note highway in a terminal**: eighth-block sub-cell rendering, diff-only redraws, synchronized output (`render.py`, `game.py`).
 
-The demo song is generated in code (`synth.py`), so the music and chart are in sync by construction and need no download.
+It plays Clone Hero songs plus a built-in demo song. The demo is generated in code (`synth.py`), so its music and chart are in sync by construction and need no download.
 
 ## Run
 
 ```sh
-uv run termhero            # play
-uv run termhero keytest    # see exactly which key events your terminal sends
-uvx --from . termhero      # the eventual `uvx termhero` experience
+uv run termhero                 # song list: demo + songs from the default folders
+uv run termhero ~/Songs x.sng   # or point it at song folders, .sng files, or directories of them
+uv run termhero keytest         # see exactly which key events your terminal sends
+uvx --from . termhero           # the eventual `uvx termhero` experience
 ```
 
+Default song folders (the ones that exist are scanned): `$TERMHERO_SONGS` (`:`-separated), `~/.termhero/songs`, `~/Clone Hero/Songs`, `~/Documents/Clone Hero/Songs`, `~/.clonehero/Songs`.
+
 Options: `--offset MS`, `--speed SECONDS`, `--no-kitty` (force tap-only), `--autoplay`, `--null-audio`.
+
+## Clone Hero songs
+
+Supported:
+
+- Song folders with `notes.chart` or `notes.mid`, `song.ini`, and audio stems (`song`, `guitar`, `bass`, `rhythm`, `keys`, `drums[_1-4]`, `vocals[_1-2]`, `crowd` as `.opus`, `.ogg`, `.mp3`, `.wav` or `.flac`).
+- `.sng` single-file packages.
+- 5-fret Guitar, Bass, Rhythm, Guitar Co-op and Keys, on every difficulty. Open notes are played with the space bar.
+- Tempo and time-signature changes, `song.ini` `delay` and `.chart` `Offset`, and the `.mid` sustain cutoff (including `sustain_cutoff_threshold`).
+- The instrument's own stem (for example `guitar.ogg` for Guitar) is muted when you miss.
+
+Not yet supported: drums, 6-fret, star power, HOPO/tap rules (every note is pressed), and zipped songs (extract them first).
 
 ## Controls
 
 | Key | Action |
 |---|---|
 | `A S D F G` | lanes |
+| `space` | open notes |
 | `-` / `=` | audio offset −/+ 5 ms |
 | `c` | auto-calibrate: shift the offset by your mean error over the last ~30 hits |
-| `↑` / `↓` | note speed |
-| `q` | end song (results) / quit from menus |
+| `↑` / `↓` (in song), `[` / `]` | note speed |
+| `/` | search the song list |
+| `q` | end song / back / quit |
 
 ## Calibrating
 
@@ -40,7 +57,10 @@ src/termhero/
   audio.py     miniaudio playback, lead-stem muting, song clock
   term.py      raw tty, kitty keyboard protocol probe/push/pop, key parser, keytest
   render.py    cell canvas + diffing presenter
-  game.py      loop, judging, sustains, HUD, title/results screens
-  chart.py     format-agnostic Note model
+  game.py      loop, judging, sustains, HUD, song list, track picker, results
+  chart.py     format-agnostic model: Note, TempoMap, ParsedChart, Song
+  library.py   song discovery, audio stem decoding/mixing, loading
+  formats/     song.ini, .chart, .mid and .sng readers
   synth.py     procedural demo song + chart
+tests/         pytest suite; helpers.py exports the demo song as .chart/.mid/.sng fixtures
 ```

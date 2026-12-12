@@ -16,21 +16,24 @@ from collections import deque
 import miniaudio
 import numpy as np
 
-from .synth import SR
-
 
 class Player:
     def __init__(
         self,
         backing: np.ndarray,
-        lead: np.ndarray,
+        lead: np.ndarray | None,
+        sample_rate: int,
+        lead_in: float = 2.5,
         period_ms: int = 10,
         null_backend: bool = False,
     ) -> None:
+        """backing/lead: float32 arrays of shape (frames, 2). lead is the muteable stem."""
         self.backing = backing
         self.lead = lead
+        self.sr = sample_rate
         self.n = len(backing)
-        self.pos = 0  # frames handed to the device so far
+        # Start before zero so there is silence while the first notes scroll in.
+        self.pos = -int(lead_in * sample_rate)  # frames handed to the device so far
         self.lead_target = 1.0
         self._lead_gain = 1.0
         self.user_offset = 0.0  # seconds; extra latency compensation from calibration
@@ -43,7 +46,7 @@ class Player:
         self.device = miniaudio.PlaybackDevice(
             output_format=miniaudio.SampleFormat.FLOAT32,
             nchannels=2,
-            sample_rate=SR,
+            sample_rate=sample_rate,
             buffersize_msec=period_ms,
             backends=backends,
             app_name="termhero",
@@ -62,24 +65,25 @@ class Player:
             t = time.perf_counter()
             start = self.pos
             self._period_frames = frames
-            out = np.zeros(frames, np.float32)
-            if start < self.n:
-                end = min(start + frames, self.n)
-                k = end - start
-                # Ramp lead gain toward its target over ~30ms to avoid clicks.
-                g0 = self._lead_gain
-                step = frames / (0.03 * SR)
-                g1 = g0 + max(-step, min(step, self.lead_target - g0))
-                out[:k] = self.backing[start:end] + self.lead[start:end] * np.linspace(
-                    g0, g1, k, dtype=np.float32
-                )
-                self._lead_gain = g1
+            out = np.zeros((frames, 2), np.float32)
+            # Ramp lead gain toward its target over ~30ms to avoid clicks.
+            g0 = self._lead_gain
+            step = frames / (0.03 * self.sr)
+            g1 = g0 + max(-step, min(step, self.lead_target - g0))
+            a, b = max(start, 0), min(start + frames, self.n)
+            if b > a:
+                o = a - start
+                out[o : o + b - a] = self.backing[a:b]
+                if self.lead is not None:
+                    ramp = np.linspace(g0, g1, b - a, dtype=np.float32)[:, None]
+                    out[o : o + b - a] += self.lead[a:b] * ramp
+            self._lead_gain = g1
             self.pos = start + frames  # keeps advancing (silence) after the song ends
             self._callbacks += 1
             if self._callbacks > 3:  # skip initial buffer priming
-                self._samples.append(start / SR - t)
+                self._samples.append(start / self.sr - t)
                 self._offset = statistics.median(self._samples)
-            frames = yield np.repeat(out[:, None], 2, axis=1).tobytes()
+            frames = yield out.tobytes()
 
     # -- main thread ----------------------------------------------------------
 
@@ -101,7 +105,7 @@ class Player:
     def song_time(self, t: float | None = None) -> float:
         """Song time (seconds) being heard at perf_counter() time t."""
         if self._offset is None:
-            return -1.0
+            return -1e9
         if t is None:
             t = time.perf_counter()
         return t + self._offset - self.latency - self.user_offset
@@ -113,4 +117,4 @@ class Player:
 
     @property
     def period_ms(self) -> float:
-        return self._period_frames / SR * 1000
+        return self._period_frames / self.sr * 1000
