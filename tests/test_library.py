@@ -29,9 +29,9 @@ def test_load_folder_decodes_and_resamples(tmp_path, demo, chart):
     prepared = prepare(entry)
     assert prepared.tracks == {("guitar", "expert"): len(demo.notes)}
     song = load(prepared, "guitar", "expert")
-    assert song.sample_rate == 44100
+    assert song.sample_rate == 48000  # the highest stem rate: stems are only upsampled
     assert song.lead is not None and song.lead.shape == song.backing.shape
-    assert abs(len(song.backing) - len(demo.backing)) < 44100 * 0.05  # opus pre-skip/padding tolerance
+    assert abs(len(song.backing) / 48000 - len(demo.backing) / 44100) < 0.05  # opus pre-skip/padding
     assert song.title == "Pentatonic Panic" and song.artist == "Test Band"
     assert np.abs(song.backing).max() <= 1.0
 

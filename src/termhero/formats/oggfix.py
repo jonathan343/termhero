@@ -12,6 +12,7 @@ that is how Opus legitimately trims padding off the end of the stream.
 from __future__ import annotations
 
 import struct
+from collections import Counter
 
 _CRC_TABLE = []
 for _i in range(256):
@@ -88,11 +89,24 @@ def repair_opus_granules(data: bytes) -> tuple[bytes, int]:
         pages.append((pos, size, granule, total))
         pos += size
 
+    # A valid stream's granules sit at a constant offset from the packet-derived sample
+    # count: zero normally, nonzero for a stream cropped from a longer one (RFC 7845 4.5).
+    # The last page may be smaller (end trimming). Only pages that disagree with the most
+    # common offset are bad; a consistent stream is returned untouched.
+    usable = [(k, stored - computed) for k, (_, _, stored, computed) in enumerate(pages)
+              if stored != -1 and computed != 0 and k != len(pages) - 1]  # fmt: skip
+    if not usable:
+        return data, 0
+    offsets = Counter(off for _, off in usable)
+    base = offsets.most_common(1)[0][0]
+    if len(offsets) == 1:
+        return data, 0
     changed = 0
-    for k, (offset, size, stored, computed) in enumerate(pages):
-        if stored == -1 or stored == computed or computed == 0 or k == len(pages) - 1:
+    for k, off in usable:
+        if off == base:
             continue
-        struct.pack_into("<q", out, offset + 6, computed)
+        offset, size, _, computed = pages[k]
+        struct.pack_into("<q", out, offset + 6, computed + base)
         struct.pack_into("<I", out, offset + 22, 0)
         struct.pack_into("<I", out, offset + 22, _ogg_crc(bytes(out[offset : offset + size])))
         changed += 1

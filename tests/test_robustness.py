@@ -145,12 +145,65 @@ def test_overlong_audio_is_rejected(monkeypatch):
         mixdown.open_stem("x.wav", helpers.wav_bytes(np.zeros((8000 * 2, 2), np.float32), 8000))
 
 
+def test_rates_above_96k_are_refused():
+    with pytest.raises(ValueError, match="sample rate"):
+        mixdown.open_stem("x.wav", helpers.wav_bytes(np.zeros((1000, 2), np.float32), 192_000))
+
+
 def test_output_buffers_are_bounded_whatever_the_inputs():
-    # The review's case: 30 minutes of 8 kHz mono next to a 192 kHz backing stem.
-    stems = [mixdown.Stem("song", b"", 192_000, 192_000 * 60, 2), mixdown.Stem("guitar", b"", 8_000, 8_000 * 1800, 1)]
-    rate = mixdown.output_rate(stems)
-    assert rate == 48_000
-    assert mixdown.output_frames(stems, rate) == (mixdown.MAX_SECONDS + 1) * 48_000
+    # 15 minutes of 8 kHz mono next to a 96 kHz stem: too big for the buffer budget.
+    stems = [mixdown.Stem("song", bytes, 96_000, 96_000 * 60, 2), mixdown.Stem("guitar", bytes, 8_000, 8_000 * 900, 1)]
+    with pytest.raises(ValueError, match="too long"):
+        mixdown.mix(stems, "guitar")
+
+
+def test_only_one_stem_file_is_read_at_a_time(monkeypatch):
+    clip = helpers.wav_bytes(np.full((4410, 2), 0.1, np.float32), 44100)
+    alive = []
+    reads = []
+
+    def reader(name):
+        def read():
+            reads.append(name)
+            return bytearray(clip)  # a fresh object each read
+
+        return read
+
+    stems = [mixdown.open_stem(n, reader(n)) for n in ("song", "bass", "drums")]
+    assert all(not hasattr(s, "contents") for s in stems)  # nothing retained after validation
+    backing, _, _ = mixdown.mix(stems, None)
+    assert reads == ["song", "bass", "drums"] * 2  # once to validate, once to decode
+    assert np.allclose(backing, 0.3, atol=1e-4)
+
+
+def test_empty_audio_is_rejected():
+    stem = mixdown.open_stem("song.wav", helpers.wav_bytes(np.zeros((0, 2), np.float32), 44100))
+    with pytest.raises(ValueError, match="no sound"):
+        mixdown.mix([stem], None)
+
+
+def test_backing_stays_below_full_scale_when_the_lead_is_muted():
+    c = lambda v: helpers.wav_bytes(np.full((4410, 2), v, np.float32), 44100)  # noqa: E731
+    stems = [mixdown.open_stem(n, c(v)) for n, v in [("song", 0.8), ("bass", 0.8), ("guitar", -0.8)]]
+    backing, lead, _ = mixdown.mix(stems, "guitar")
+    assert np.abs(backing).max() <= 0.98 + 1e-6
+    assert np.abs(backing + lead).max() <= 0.98 + 1e-6
+
+
+def test_high_rate_audio_is_played_at_its_own_rate():
+    t = np.arange(96000) / 96000
+    x = (0.8 * np.sin(2 * np.pi * 30000 * t)).astype(np.float32)[:, None].repeat(2, 1)
+    backing, _, rate = mixdown.mix([mixdown.open_stem("song", helpers.wav_bytes(x, 96000))], None)
+    assert rate == 96000 and np.allclose(backing, x, atol=1e-4)  # no downsampling, so no aliasing
+
+
+@pytest.mark.parametrize(("src", "dst"), [(8000, 48000), (44100, 48000), (22050, 44100)])
+def test_resampling_keeps_the_full_duration(src, dst):
+    stems = [mixdown.open_stem("song", helpers.wav_bytes(np.full((dst, 2), 0.1, np.float32), dst)),
+             mixdown.open_stem("bass", helpers.wav_bytes(np.full((src, 2), 0.1, np.float32), src))]  # fmt: skip
+    backing, _, rate = mixdown.mix(stems, None)
+    assert rate == dst and len(backing) == dst
+    assert np.allclose(backing[-5:], 0.2, atol=1e-4)  # the tail of the resampled stem is there
 
 
 @pytest.mark.parametrize(("src", "dst", "block"), [(44100, 48000, 1000), (48000, 44100, 777), (8000, 48000, 64)])
@@ -163,9 +216,8 @@ def test_streaming_resampler_matches_whole_array_interp(src, dst, block):
     for i in range(0, len(x), block):
         r.feed(x[i : i + block], out)
     produced = r.out
-    # Output frames past the last input sample (under one input frame) are not produced.
-    assert produced >= n - -(-dst // src)
     assert np.allclose(out[:produced], expected[:produced], atol=1e-5)
+    assert r.finish(out) == n
 
 
 def test_mix_of_stems_at_different_rates(tmp_path):
@@ -173,10 +225,12 @@ def test_mix_of_stems_at_different_rates(tmp_path):
     a = mixdown.open_stem("song", helpers.wav_bytes(s.backing[: 44100 * 5], 44100))
     b = mixdown.open_stem("guitar", helpers.wav_bytes(helpers.resample(s.lead[: 44100 * 5], 44100, 48000), 48000))
     backing, lead, rate = mixdown.mix([a, b], "guitar")
-    assert rate == 44100 and lead is not None
-    assert abs(len(backing) - 44100 * 5) <= 1
-    assert np.allclose(backing[:1000], s.backing[:1000], atol=1e-4)
-    assert np.allclose(lead[1000:2000], s.lead[1000:2000], atol=2e-2)  # resampled twice
+    assert rate == 48000 and lead is not None  # the higher rate: only upsampling
+    assert len(backing) == 48000 * 5
+    ref_backing = helpers.resample(s.backing[: 44100 * 5], 44100, 48000)
+    ref_lead = helpers.resample(s.lead[: 44100 * 5], 44100, 48000)
+    assert np.allclose(backing[1000:2000], ref_backing[1000:2000], atol=1e-3)
+    assert np.allclose(lead[1000:2000], ref_lead[1000:2000], atol=1e-4)
 
 
 def test_notes_at_absurd_ticks_are_dropped():

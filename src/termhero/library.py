@@ -253,7 +253,8 @@ def load(
     if not stems:
         raise ValueError("no audio files found (song.ogg, guitar.opus, ...)")
     lead_name = next((s for s in INSTRUMENTS[instrument][3] if s in stems), None)
-    opened = [open_stem(stem, source.read(fname)) for stem, fname in stems.items()]
+    # Each stem is re-read when decoded, so only one file's contents is in memory at a time.
+    opened = [open_stem(stem, lambda f=fname: source.read(f)) for stem, fname in stems.items()]
     backing, lead, rate = mix(opened, lead_name, progress)
 
     # Fresh copies so loading the same PreparedSong twice never applies the offset twice.

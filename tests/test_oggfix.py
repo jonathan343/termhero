@@ -73,3 +73,25 @@ def test_packet_durations():
     assert opus_packet_samples(bytes([(31 << 3) | 0])) == 960  # CELT 20 ms, one frame
     assert opus_packet_samples(bytes([(1 << 3) | 1])) == 1920  # SILK 20 ms, two frames
     assert opus_packet_samples(bytes([(16 << 3) | 3, 6])) == 720  # CELT 2.5 ms, six frames
+
+
+def _shift_all_granules(data: bytes, delta: int) -> bytes:
+    for k, (off, _) in enumerate(_pages(data)):
+        (g,) = struct.unpack_from("<q", data, off + 6)
+        if k >= 2 and g != -1:  # audio pages only
+            data = _bump_granule(data, k, delta)
+    return data
+
+
+def test_cropped_stream_with_consistent_offset_is_untouched(opus):
+    cropped = _shift_all_granules(opus, 48000 * 900)  # starts 15 minutes into a longer stream
+    fixed, changed = repair_opus_granules(cropped)
+    assert changed == 0 and fixed == cropped
+
+
+def test_bad_page_in_cropped_stream_is_repaired_to_its_offset(opus):
+    cropped = _shift_all_granules(opus, 48000)
+    k = len(_pages(cropped)) // 2
+    broken = _bump_granule(cropped, k, 488)
+    fixed, changed = repair_opus_granules(broken)
+    assert changed == 1 and fixed == cropped

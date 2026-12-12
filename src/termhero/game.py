@@ -717,7 +717,7 @@ class Game:
         c.text(hx + (HIGHWAY_W - len(streak)) // 2, strike + 3, streak, TEXT)
 
         # Progress bar.
-        frac = max(0.0, min(1.0, now / self.duration))
+        frac = max(0.0, min(1.0, now / self.duration)) if self.duration > 0 else 0.0
         filled = int(frac * HIGHWAY_W)
         c.text(hx, c.h - 1, "━" * filled, (150, 150, 170))
         c.text(hx + filled, c.h - 1, "━" * (HIGHWAY_W - filled), (50, 50, 60))
