@@ -1,5 +1,0 @@
-{
-  "type": "feature",
-  "category": "platform",
-  "description": "Add Windows support. termhero runs in Windows Terminal and the classic console on Windows 10 or newer, and held notes work in every Windows terminal because the console reports key releases."
-}
