@@ -194,7 +194,7 @@ def test_adding_the_library_itself_finds_only_duplicates(tmp_path, song_dir):
     add([song_dir], dest)
     report = add([tmp_path / "home"], dest)
     assert not report.added and not report.errors
-    assert [reason for _, reason in report.skipped] == ["already in your library (add --replace to update it)"]
+    assert [reason for _, reason in report.skipped] == ["already in your library"]
     assert library(dest) == ["Test Band - Pentatonic Panic"]
 
 
@@ -216,7 +216,7 @@ def test_cli(tmp_path, monkeypatch, capsys, song_dir):
 
     with pytest.raises(SystemExit) as exit:  # already there: nothing to do, but not a failure
         main()
-    assert exit.value.code == 0 and "already in your library" in capsys.readouterr().out
+    assert exit.value.code == 0 and "already in your library (add --replace to update it)" in capsys.readouterr().out
 
     monkeypatch.setattr(sys, "argv", ["termhero", "add", str(tmp_path / "missing")])
     with pytest.raises(SystemExit) as exit:

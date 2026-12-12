@@ -9,11 +9,12 @@ from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .audio import Player
 from .chart import DIFFICULTIES, HIT, INSTRUMENTS, MISSED, OPEN_LANE, PENDING, Note, Song
-from .library import PreparedSong, SongEntry, load, prepare
-from .render import LOWER, Canvas, Color, Presenter
+from .library import PreparedSong, SongEntry, load, prepare, scan, songs_home
+from .render import LOWER, Canvas, Color, Presenter, printable
 from .settings import OFFSET_LIMIT_MS, Settings
 from .term import PRESS, RELEASE, REPEAT, KeyEvent, Terminal
 
@@ -215,6 +216,9 @@ class Game:
         self.sel = 0
         self.query = ""
         self.searching = False
+        self.adding = False  # typing or dropping paths to add to the library
+        self.add_text = ""
+        self.pasted = ""  # text of the latest paste event
         self.message: tuple[str, Color, float] | None = None
         if scan_errors:
             self.message = (
@@ -278,22 +282,22 @@ class Game:
 
         return self.busy(entry, "loading audio…", lambda: load(prepared, *choice, progress=progress))
 
-    def busy(self, entry: SongEntry, msg: str, fn):
+    def busy(self, entry: SongEntry, msg: str, fn, heading: str = "LOADING"):
         """Run a blocking step behind a loading screen; on failure, report it on the song list."""
-        self.draw_busy(entry, msg)
+        self.draw_busy(entry, msg, heading)
         try:
             return fn()
         except Exception as e:  # a broken song must not crash the game
             self.message = (f"{entry.name}: {e}", ERROR, time.perf_counter())
             return None
 
-    def draw_busy(self, entry: SongEntry, msg: str) -> None:
+    def draw_busy(self, entry: SongEntry, msg: str, heading: str = "LOADING") -> None:
         w, h = self.term.size
         c = Canvas(w, h, INK)
         width = min(76, w - 2)
         x = (w - width) // 2
         y = masthead(c, x, max(0, h // 2 - 6), width)
-        section(c, x, y + 1, width, "LOADING")
+        section(c, x, y + 1, width, heading)
         c.text(x, y + 3, clip(entry.name, width), TEXT, bold=True)
         c.text(x, y + 4, clip(entry.artist, width), DIM)
         c.text(x, y + 6, "▂▅█▃▆", PINK)
@@ -308,6 +312,8 @@ class Game:
                     continue
                 if ev.key == "ctrl+c":
                     raise Quit
+                if ev.key == "paste":
+                    self.pasted = ev.text
                 result = on_key(ev.key)
                 if result is not None:
                     return result
@@ -349,6 +355,16 @@ class Game:
         return self.menu(self.draw_song_select, self.song_select_key)
 
     def song_select_key(self, key: str) -> SongEntry | None:
+        if self.adding:
+            self.add_key(key)
+            return None
+        if key == "paste":
+            if self.searching:
+                self.query += printable(" ".join(self.pasted.split()))
+                self.sel = 0
+            else:  # most terminals paste a dropped file's path: offer to add it
+                self.adding, self.add_text = True, self.pasted
+            return None
         items = self.filtered
         page = max(1, self.term.size[1] - 8)
         moves = {"up": -1, "down": 1, "pageup": -page, "pagedown": page, "home": -(10**9), "end": 10**9}
@@ -369,6 +385,8 @@ class Game:
                 self.sel = 0
         elif key == "/":
             self.searching = True
+        elif key in ("a", "A"):
+            self.adding, self.add_text = True, ""
         elif key in ("q", "escape"):
             if self.query:
                 self.query, self.sel = "", 0
@@ -377,6 +395,57 @@ class Game:
         else:
             self.adjust_settings(key)
         return None
+
+    def add_key(self, key: str) -> None:
+        if key == "escape":
+            self.adding, self.add_text = False, ""
+        elif key == "enter":
+            self.add_songs()
+        elif key == "backspace":
+            self.add_text = self.add_text[:-1]
+        elif key == "paste":
+            self.add_text += self.pasted
+        elif key == "space" or len(key) == 1:
+            self.add_text += " " if key == "space" else key
+
+    def add_songs(self) -> None:
+        from .importer import ALREADY_ADDED, add, paths_from_text
+
+        paths = paths_from_text(self.add_text)
+        self.adding, self.add_text = False, ""
+        if not paths:
+            return
+        dest = songs_home()
+        shown = str(dest).replace(str(Path.home()), "~", 1)
+        more = f" and {len(paths) - 1} more" if len(paths) > 1 else ""
+        label = SongEntry(path=None, kind="demo", name=f"{paths[0].name}{more}", artist=f"into {shown}")
+        report = self.busy(label, "checking songs…", lambda: add(paths, dest), heading="ADDING SONGS")
+        if report is None:
+            return  # busy() has put the error on the song list
+        new, _ = scan([p for _, p in report.added])
+        if new:
+            fixed = [e for e in self.entries if e.builtin or e.kind == "demo"]
+            own = [e for e in self.entries if not (e.builtin or e.kind == "demo")] + new
+            own.sort(key=lambda e: (e.artist.lower(), e.name.lower()))
+            self.entries = fixed + own
+            self.query, self.searching = "", False
+            self.sel = self.entries.index(new[0])
+            if shown not in self.song_dirs:
+                self.song_dirs = [*self.song_dirs, shown]
+        n = len(report.added)
+        problems = [f"{name}: {reason}" for name, reason in report.skipped] + report.errors
+        if n:
+            text, color = f"Added {n} song{'s' * (n != 1)}", ACCENT
+            if problems:
+                text += f", skipped {len(problems)} ({problems[0]})"
+        elif problems:
+            dupes = not report.errors and all(r == ALREADY_ADDED for _, r in report.skipped)
+            text, color = problems[0], LILAC if dupes else ERROR
+            if len(problems) > 1:
+                text += f" (and {len(problems) - 1} more)"
+        else:
+            return
+        self.message = (printable(text.replace(str(Path.home()), "~")), color, time.perf_counter())
 
     def draw_song_select(self, c: Canvas) -> None:
         items = self.filtered
@@ -387,7 +456,16 @@ class Game:
         padding = 0 if dense else 1
         y = masthead(c, x, padding, w, compact=dense and w < 71) + padding
         count = f"{len(items)} of {len(self.entries)} songs" if self.searching or self.query else f"{len(items)} songs"
-        if self.searching or self.query:
+        if self.adding:
+            label = "ADD SONGS"
+            typed = printable(" ".join(self.add_text.split("\n")))
+            room = max(1, w - len(label) - 4)
+            c.text(x, y, "+ " + (typed + "▏")[-room:], ACCENT, bold=True)
+            if not typed:
+                tip = "drop a .sng, .zip or song folder here, or type a path"
+                c.text(x + 3, y, clip(tip, room - 1), DIM)
+            c.text(x + w - len(label), y, label, DIM)
+        elif self.searching or self.query:
             query = self.query + ("▏" if self.searching else "")
             c.text(x, y, "/ " + query[-max(1, w - len(count) - 4) :], ACCENT, bold=True)
             c.text(x + w - len(count), y, count, DIM)
@@ -437,10 +515,10 @@ class Game:
         elif own:
             c.text(x, foot, clip(f"{own} songs from {', '.join(self.song_dirs)}", w), DIM)
         elif w >= 71:
-            c.text(x, foot, "Add Clone Hero songs in ~/.termhero/songs  or run  termhero PATH", DIM)
+            c.text(x, foot, "Press A to add Clone Hero songs, or drop a .sng or .zip file here", DIM)
         else:
-            c.text(x, foot, "Clone Hero  ~/.termhero/songs", DIM)
-            c.text(x, foot + 1, "or run  termhero PATH", DIM)
+            c.text(x, foot, "Press A to add songs", DIM)
+            c.text(x, foot + 1, "or drop a .sng or .zip here", DIM)
 
         mode = "Kitty input · press + release" if self.kitty else "Legacy input (tap-only)"
         offset = f"offset {self.user_offset * 1000:+.0f} ms"
@@ -458,10 +536,14 @@ class Game:
             self._center(c, c.h - 4, mode, DIM)
             self._center(c, c.h - 3, f"-= {offset}   [] {speed}", LILAC)
 
-        if self.searching:
+        if self.adding:
+            keys = [("Enter", "add"), ("Esc", "cancel")]
+        elif self.searching:
             keys = [("↑↓", "move"), ("Enter", "play"), ("Esc", "clear")]
         else:
-            keys = [("↑↓", "move"), ("Enter", "play"), ("/", "search"), ("Q", "clear" if self.query else "quit")]
+            keys = [("↑↓", "move"), ("Enter", "play"), ("/", "search")]
+            keys += [("A", "add")] if c.w >= 52 else []
+            keys += [("Q", "clear" if self.query else "quit")]
         hints(c, c.h - (1 if dense or w < 71 else 2), keys)
 
     # -- track select -------------------------------------------------------------

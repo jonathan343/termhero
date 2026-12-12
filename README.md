@@ -71,6 +71,7 @@ notes as they cross the line at the bottom of the highway.
 | `c` | calibrate: shift the offset by your average timing error |
 | `[` / `]`, or `↑` / `↓` during a song | note speed |
 | `/` | search the song list |
+| `a` on the song list | add songs (or drop a file onto the terminal) |
 | `q` | end the song, go back, or quit |
 
 Hit a note within 35 ms of the beat for a PERFECT, 70 ms for a GREAT and
@@ -107,6 +108,10 @@ your library are left alone unless you pass `--replace`. The downloads
 themselves aren't changed, so you can delete them afterwards. `.sng` is the
 simplest to download when a song is offered both ways. For `.rar` or `.7z`
 archives, extract them first and add the folder.
+
+You can also add songs without leaving the game: drop a `.sng` file, `.zip`
+archive or song folder onto the terminal window while the song list is open,
+then press Enter. Or press `a` and type a path.
 
 To play songs without adding them, point termhero at them directly:
 
