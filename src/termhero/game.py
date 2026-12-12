@@ -601,6 +601,8 @@ class Game:
             c.text(x, foot, clip(self.message[0], w), self.message[1])
         elif now < self.notice_until:
             self._center(c, foot, self.setting_notice, LILAC)
+        elif (best_line := self.highlighted_best(items, w)) and not self.adding:
+            self._center(c, foot, best_line, LILAC)
         elif builtins_only and not (self.adding or self.searching or self.query):
             self._center(c, foot, "Drop a .sng, .zip or song folder here", DIM)
         if not self.kitty:
@@ -615,6 +617,22 @@ class Game:
         else:
             keys = [("Enter", "play"), ("/", "search"), ("A", "add"), ("Q", "quit")]
         hints(c, c.h - inset - (1 if dense or w < 71 else 2), keys)
+
+    def highlighted_best(self, items: list[SongEntry], width: int) -> str:
+        """The highlighted song's best: on the track Enter would pick, or else the first one played."""
+        if not items:
+            return ""
+        entry = items[self.sel]
+        tracks = [self.last_track, *((i, d) for i in INSTRUMENTS for d in DIFFICULTIES)]
+        for inst, diff in tracks:
+            if best := self.bests.for_entry(entry, inst, diff):
+                break
+        else:
+            return ""
+        track = f"{INSTRUMENTS[inst][0]} {diff.title()}"
+        acc = "full combo" if best.full_combo else f"{best.accuracy:.1f}%"
+        full = "   ·   ".join([f"Best {format_score(best.score)}", acc, f"streak {best.streak}", track])
+        return full if len(full) <= width else f"Best {acc} · {track}"
 
     # -- track select -------------------------------------------------------------
 

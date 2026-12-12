@@ -13,7 +13,7 @@ from test_game import make_game
 
 from termhero.bests import Best, Bests, bests_path, chart_id
 from termhero.chart import Note
-from termhero.game import ACCENT, MICRO, PINK
+from termhero.game import ACCENT, LILAC, MICRO, PINK
 from termhero.library import SongEntry, bundled_songs, prepare
 from termhero.render import Canvas
 from termhero.synth import demo_song
@@ -379,7 +379,8 @@ def test_song_list_shows_bests_for_the_current_track_only():
     c = Canvas(80, 24)
     g.draw_song_select(c)
     rows = screen(c)
-    assert not any("98.2%" in r or "bests on" in r for r in rows)
+    assert not any("bests on" in r or "Alpha" in r and "98.2%" in r for r in rows)  # no column
+    assert any(r.strip().endswith("·   Guitar Expert") for r in rows)  # the footer names the track it shows
 
 
 def test_narrow_song_list_puts_the_best_in_place_of_the_charter():
@@ -437,3 +438,27 @@ def test_bests_are_saved_after_each_song(tmp_path):
     g.persist()
     assert Bests.load(tmp_path / "bests.json")[0].records
     assert chart_id(b"x") == chart_id(b"x") != chart_id(b"y")
+
+
+def test_song_list_footer_shows_the_highlighted_songs_best():
+    g, rows = library_game(80, 24)
+    assert any(r.strip() == "Best 1   ·   98.2%   ·   streak 3   ·   Guitar Expert" for r in rows)
+    g.sel = 2
+    c = Canvas(80, 24)
+    g.draw_song_select(c)
+    rows = screen(c)
+    i = next(i for i, r in enumerate(rows) if r.strip().startswith("Best 2"))
+    assert rows[i].strip() == "Best 2   ·   full combo   ·   streak 9   ·   Guitar Expert"
+    assert c.fg[i][rows[i].index("Best")] == LILAC
+    g.sel = 1  # never played: no footer
+    c = Canvas(80, 24)
+    g.draw_song_select(c)
+    assert not any(r.strip().startswith("Best") for r in screen(c))
+
+
+def test_song_list_footer_falls_back_to_another_track_and_shortens():
+    g, _ = library_game(40, 16)
+    g.last_track = ("bass", "hard")  # not played on bass: the guitar best still shows, named
+    c = Canvas(40, 16)
+    g.draw_song_select(c)
+    assert any(r.strip() == "Best 98.2% · Guitar Expert" for r in screen(c))

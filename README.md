@@ -102,7 +102,7 @@ says so, with how much you gained. Your best accuracy and longest streak are
 kept too, even when they come from different runs, and a full combo (every note
 hit without breaking your streak) earns a badge that stays. The song list shows
 each song's best accuracy, or FC, for the instrument and difficulty you last
-played. The track picker shows your best accuracy on every difficulty, and the
+played, and the highlighted song's full best at the bottom. The track picker shows your best accuracy on every difficulty, and the
 best score and streak for the track you select.
 
 Only finished songs count: a song ended early with `q` and autoplay runs aren't
