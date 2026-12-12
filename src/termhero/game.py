@@ -425,7 +425,7 @@ class Game:
         for n in notes:
             # Compare in whole microseconds: a cut computed as t2 - t1 can land a hair
             # under 0.15 s for an interval that is exactly 150 ms.
-            if 0 < round(n.dur * MICRO) < round(MIN_SUSTAIN * MICRO):
+            if n.dur > 0 and round(n.dur * MICRO) < round(MIN_SUSTAIN * MICRO):
                 n.dur = 0.0
         self.duration = song.duration  # after normalising sustains; constant from here on
         self.note_times = [n.time for n in notes]

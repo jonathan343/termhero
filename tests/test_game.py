@@ -270,6 +270,9 @@ def test_duration_is_cached_after_short_sustains_become_taps(monkeypatch):
     first = g.duration
     g.play(g.song)
     assert first == g.duration == pytest.approx(4.0)
+    g.song.notes[0].dur = 4e-7  # rounds to 0 microseconds: still a tap, not a sustain
+    g.play(g.song)
+    assert g.song.notes[0].dur == 0.0
 
 
 def test_displayed_score_rounds_float_drift():

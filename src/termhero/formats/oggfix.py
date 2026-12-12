@@ -136,11 +136,15 @@ def repair_opus_granules(data: bytes) -> tuple[bytes, int]:
 
 
 def _pick_base(candidates: np.ndarray, last_stored: int, last_computed: int) -> int:
-    """Choose among equally common offsets. The last page is never rewritten and may only be
-    trimmed (granule <= its computed position), so prefer the offset that explains it with
-    the least trimming; failing that, the offset closest to zero."""
-    trims = [(int(last_computed + b - last_stored), int(b)) for b in candidates]
-    valid = [(trim, b) for trim, b in trims if trim >= 0]
-    if valid:
-        return min(valid)[1]
-    return min(trims, key=lambda tb: abs(tb[1]))[1]
+    """Choose among equally common offsets. Offsets can't be negative (a granule can't count
+    fewer samples than precede it; cropping only adds). The last page is never rewritten
+    and may only be trimmed (granule <= its computed position), so prefer the offset that
+    explains it with the least trimming; failing that, the smallest offset."""
+    candidates = candidates[candidates >= 0]
+    if not len(candidates):
+        return 0
+    trims = last_computed + candidates - last_stored
+    valid = trims >= 0
+    if valid.any():
+        return int(candidates[valid][np.argmin(trims[valid])])
+    return int(candidates.min())

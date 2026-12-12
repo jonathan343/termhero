@@ -137,3 +137,16 @@ def test_streams_with_absurd_page_counts_are_not_repaired(opus, monkeypatch):
     broken = _bump_granule(opus, len(_pages(opus)) // 2, 488)
     fixed, changed = repair_opus_granules(broken)
     assert changed == 0 and fixed is broken
+
+
+def test_tie_never_picks_a_negative_offset():
+    for seconds in (2.0, 2.5, 3.0, 3.5, 4.0, 1.5):
+        data = _encode_opus(seconds)
+        pages = _audio_pages_with_granule(data)
+        if len(pages) == 3:
+            break
+    else:
+        pytest.skip("encoder paginates differently")
+    broken = _bump_granule(data, pages[1], -100)  # second page moved backwards
+    fixed, changed = repair_opus_granules(broken)
+    assert changed == 1 and fixed == data
