@@ -10,6 +10,7 @@ lower, and so on). Open notes are either pitch base-1 when the track has an
 from __future__ import annotations
 
 import io
+from bisect import bisect_right
 
 import mido
 
@@ -17,6 +18,8 @@ from ..chart import DIFFICULTIES, INSTRUMENTS, OPEN_LANE, Note, ParsedChart, Tem
 
 _GREEN = {"expert": 96, "hard": 84, "medium": 72, "easy": 60}
 _SYSEX_DIFF = {"easy": 0, "medium": 1, "hard": 2, "expert": 3}
+# "All difficulties" is 0xFF in the file, but mido's clip=True turns data bytes into 0x7F.
+_SYSEX_ALL = (0xFF, 0x7F)
 _TRACK_TO_INSTRUMENT = {name: inst for inst, (_, _, names, _) in INSTRUMENTS.items() for name in names}
 
 
@@ -78,13 +81,13 @@ def parse_midi(data: bytes, sustain_cutoff: int | None = None) -> ParsedChart:
     for inst, (notes, enhanced_opens, sysex_open) in parsed_tracks.items():
         for diff in DIFFICULTIES:
             green = _GREEN[diff]
-            phrases = [(s, e) for d, s, e in sysex_open if d in (_SYSEX_DIFF[diff], 0xFF)]
+            starts, ends = _merge_phrases([(s, e) for d, s, e in sysex_open if d == _SYSEX_DIFF[diff] or d in _SYSEX_ALL])
             out: set[tuple[int, int, int]] = set()
             for start, end, pitch in notes:
                 lane = pitch - green
                 if lane == -1 and enhanced_opens:
                     lane = OPEN_LANE
-                elif lane == 0 and any(s <= start < e for s, e in phrases):
+                elif lane == 0 and _in_phrase(starts, ends, start):
                     lane = OPEN_LANE
                 elif not 0 <= lane <= 4:
                     continue
@@ -100,3 +103,21 @@ def parse_midi(data: bytes, sustain_cutoff: int | None = None) -> ParsedChart:
                     for s, lane, length in sorted(out)
                 ]
     return ParsedChart(tempo=tempo, tracks=tracks, end_tick=end_tick)
+
+
+def _merge_phrases(phrases: list[tuple[int, int]]) -> tuple[list[int], list[int]]:
+    """Sort and merge overlapping [start, end) phrases into parallel start/end lists."""
+    starts: list[int] = []
+    ends: list[int] = []
+    for s, e in sorted(phrases):
+        if starts and s <= ends[-1]:
+            ends[-1] = max(ends[-1], e)
+        else:
+            starts.append(s)
+            ends.append(e)
+    return starts, ends
+
+
+def _in_phrase(starts: list[int], ends: list[int], tick: int) -> bool:
+    i = bisect_right(starts, tick) - 1
+    return i >= 0 and tick < ends[i]

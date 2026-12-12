@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 import os
 import stat
 from collections.abc import Callable
@@ -207,8 +208,11 @@ def prepare(entry: SongEntry) -> PreparedSong:
         chart = parse_midi(data, sustain_cutoff=cutoff)
     else:
         chart = parse_chart(data)
-    # song.ini `delay` (ms) and .chart `Offset` (s): positive = notes later relative to audio.
-    chart.offset += ini_float(source.metadata, "delay") / 1000
+    # song.ini `delay` (ms) and .chart `Offset` (s) both mean "notes later relative to audio".
+    # song.ini metadata takes priority over [Song], so a valid delay replaces the Offset.
+    delay = ini_float(source.metadata, "delay", math.nan)
+    if math.isfinite(delay):
+        chart.offset = delay / 1000
     chart.offset = max(-MAX_OFFSET, min(MAX_OFFSET, chart.offset))
     if not chart.tracks:
         raise ValueError("chart has no 5-fret guitar, bass, rhythm or keys parts")

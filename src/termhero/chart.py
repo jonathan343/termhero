@@ -60,7 +60,8 @@ class TempoMap:
             raise ValueError(f"invalid chart resolution {resolution}")
         self.resolution = resolution
         by_tick: dict[int, float] = {}
-        for tick, us in sorted(tempos):
+        # Sort by tick only (stable): with two changes on one tick, the later event wins.
+        for tick, us in sorted(tempos, key=lambda e: e[0]):
             if us > 0:
                 by_tick[tick] = us
         if 0 not in by_tick:
@@ -72,7 +73,7 @@ class TempoMap:
             self.secs.append(self.secs[-1] + (self.ticks[i] - self.ticks[i - 1]) * self.us[i - 1] / 1e6 / resolution)
         # (tick, numerator, denominator exponent); default 4/4.
         # Denominator exponent 0..6 covers x/1 .. x/64; anything else is junk.
-        sigs = {t: (n, d) for t, n, d in sorted(time_sigs or []) if 0 < n <= 64 and 0 <= d <= 6}
+        sigs = {t: (n, d) for t, n, d in sorted(time_sigs or [], key=lambda e: e[0]) if 0 < n <= 64 and 0 <= d <= 6}
         sigs.setdefault(0, (4, 2))
         self.time_sigs = [(t, *sigs[t]) for t in sorted(sigs)]
 
