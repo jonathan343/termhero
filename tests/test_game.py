@@ -5,8 +5,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from termhero.chart import HIT, MISSED, OPEN_LANE, Note, Song
-from termhero.game import Game, Stats
+from termhero.chart import HIT, INSTRUMENTS, MISSED, OPEN_LANE, Note, Song
+from termhero.game import ACCENT, LANE_COLORS, Game, Stats
+from termhero.library import SongEntry
 from termhero.render import Canvas
 from termhero.term import PRESS, RELEASE, KeyEvent
 
@@ -432,8 +433,8 @@ def test_hud_fits_an_80x24_terminal():
         **vars(FakePlayer), backend="Core Audio", sr=44100, period_ms=10.0, latency=0.03, jitter_ms=0.03
     )
     rows = draw_80x24(g)
-    assert any(r.endswith("audio   Core Audio, 44.1 kHz, 10 ms") for r in rows)
-    assert any(r.endswith("offset  -1000 ms  [-][=] adjust [c] auto") for r in rows)
+    assert rows[20][41:] == "Audio   Core Audio · 44.1 kHz · 10 ms"
+    assert rows[15][41:] == "Offset -1000 ms   - = adjust   C auto"
 
 
 def test_hud_marks_values_cut_off_at_the_edge():
@@ -441,4 +442,52 @@ def test_hud_marks_values_cut_off_at_the_edge():
     g.player = None
     g.song.title = "A Song With A Title Far Too Long For The HUD"
     rows = draw_80x24(g)
-    assert any("song    A Song With A Title" in r and r.endswith("…") and len(r) == 79 for r in rows)
+    assert rows[0][41:] == "▂▅█▃▆  A Song With A Title Far Too L…"
+    assert len(rows[0]) == 78
+
+
+@pytest.mark.parametrize(("width", "height"), [(80, 24), (40, 16)])
+def test_picker_shows_all_instruments_and_open_note_hint(width, height):
+    g = make_game([])
+    notes = {(inst, "expert"): [Note(1.0, OPEN_LANE)] for inst in INSTRUMENTS}
+    prepared = SimpleNamespace(
+        entry=SongEntry(None, "folder", "Track"),
+        tracks={key: len(track) for key, track in notes.items()},
+        chart=SimpleNamespace(tracks=notes),
+    )
+    c = Canvas(width, height)
+    g.menu = lambda draw, on_key: draw(c)
+    g.track_select(prepared)
+    rows = ["".join(row) for row in c.ch]
+    for label, *_ in INSTRUMENTS.values():
+        assert any(row.strip().startswith(label) and row.split()[-4:] == ["1", "─", "─", "─"] for row in rows)
+    assert any("1 open note on Space" in row for row in rows)
+    assert any("1 note   ·" in row for row in rows)
+    assert any("Enter play" in row and "Esc back" in row for row in rows)
+
+
+def test_search_keeps_cursor_and_count_visible_on_long_queries():
+    g = make_game([])
+    g.entries = [SongEntry(None, "demo", "Test")]
+    g.searching = True
+    g.query = "long" * 30
+    c = Canvas(40, 16)
+    g.draw_song_select(c)
+    rows = ["".join(row) for row in c.ch]
+    assert any("long▏" in row and row.endswith("0 of 1 songs ") for row in rows)
+    assert any("No matching songs" in row for row in rows)
+    assert "Esc clear" in rows[-1]
+
+
+def test_minimum_highway_keeps_key_feedback_and_multiplier():
+    g = make_game([Note(1.0, 0)])
+    g.player = None
+    draw_80x24(g)
+    g.held.add(0)
+    g.stats.streak = 12
+    c = Canvas(40, 16)
+    g.draw_play(c, 0.5)
+    assert "".join(c.ch[12]).split() == list("ASDFG")
+    assert c.bg[12][c.ch[12].index("A")] == LANE_COLORS[0]
+    assert "".join(c.ch[15]).split() == ["STREAK", "12", "▐" * 10, "×2"]
+    assert c.fg[15].count(ACCENT) == 2
