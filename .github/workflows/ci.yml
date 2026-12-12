@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
+          python-version: "3.11"
       - name: Install dependencies
         run: uv sync --group lint
       # GitHub output format turns findings into inline annotations.
@@ -41,7 +41,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        python-version: ["3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,6 +54,21 @@ jobs:
       - name: Run tests
         run: uv run pytest
 
+  lowest:
+    runs-on: ubuntu-latest
+    name: Test (lowest dependency versions)
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.11"
+      # Check the minimum versions in pyproject.toml still work.
+      - name: Run tests
+        run: uv run --isolated --resolution lowest-direct --group test pytest
+
   package:
     runs-on: ubuntu-latest
     name: Package
@@ -64,7 +79,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
+          python-version: "3.11"
       - name: Build
         run: uv build
       # Install the built wheel on its own, the way `uvx termhero` will.

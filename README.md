@@ -75,7 +75,7 @@ notes as they cross the line at the bottom of the highway.
 ## Requirements
 
 - macOS or Linux. Windows isn't supported yet.
-- Python 3.12 or newer. `uvx` installs one for you if needed.
+- Python 3.11 or newer. `uvx` installs one for you if needed.
 - A terminal with true color, 80 × 24 or larger to see the full HUD (the
   highway alone fits in 40 × 16).
 - For held notes, a terminal that supports the
