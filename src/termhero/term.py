@@ -276,7 +276,9 @@ class Terminal:
     def _block_signals(self):
         """Block SIGTERM/SIGHUP/SIGINT in this thread while restoring, so they can't interrupt the
         terminal calls; returns the previous mask. In a process with other threads (the audio
-        thread, numpy's) a signal may instead go to one of them, and the handler defers it then."""
+        thread, numpy's) a signal may instead go to one of them, and the handler defers it then. If
+        that thread hasn't run the handler by the time the old handlers are back, CPython drops the
+        signal with a warning: at that point the terminal is already restored."""
         try:
             return signal.pthread_sigmask(signal.SIG_BLOCK, {*self._EXIT_SIGNALS, signal.SIGINT})
         except (AttributeError, ValueError, OSError):

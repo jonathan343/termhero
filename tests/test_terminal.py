@@ -6,6 +6,7 @@ import os
 import signal
 import termios
 import threading
+import time
 
 import pytest
 
@@ -73,7 +74,7 @@ def test_sigterm_unwinds_and_restores(pty):
     original = signal.getsignal(signal.SIGTERM)
     with pytest.raises(SystemExit) as exc:
         with term.Terminal(fd=fd):
-            os.kill(os.getpid(), signal.SIGTERM)  # the handler raises SystemExit right here
+            signal.raise_signal(signal.SIGTERM)  # the handler raises SystemExit right here
     assert exc.value.code == 128 + signal.SIGTERM
     assert attrs(fd) == before
     assert signal.getsignal(signal.SIGTERM) == original
@@ -87,7 +88,7 @@ def test_sigterm_during_restore_is_deferred_until_restored(pty, monkeypatch):
     def write_and_signal(s):
         real_write(s)
         if s == "\x1b[<u":  # mid-restore: right after the kitty pop
-            os.kill(os.getpid(), signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
 
     monkeypatch.setattr(term, "_write", write_and_signal)
     t = term.Terminal(fd=fd)
@@ -110,7 +111,7 @@ def test_sigterm_just_before_tcsetattr_still_restores(pty, monkeypatch):
     def signal_then_set(*a):
         if not sent:
             sent.append(1)
-            os.kill(os.getpid(), signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
         return real(*a)
 
     t = term.Terminal(fd=fd)
@@ -183,7 +184,7 @@ def test_sigint_during_restore_still_leaves_raw_mode(pty, monkeypatch):
     def write_and_interrupt(s):
         written.append(s)
         if s == "\x1b[<u":
-            os.kill(os.getpid(), signal.SIGINT)
+            signal.raise_signal(signal.SIGINT)
 
     monkeypatch.setattr(term, "_write", write_and_interrupt)
     t = term.Terminal(fd=fd)
@@ -215,7 +216,7 @@ def test_signal_during_setup_finishes_setup_then_restores(pty, monkeypatch):
     before = attrs(fd)
 
     def probe_and_signal(self, timeout=0.5):
-        os.kill(os.getpid(), signal.SIGTERM)  # arrives mid-setup
+        signal.raise_signal(signal.SIGTERM)  # arrives mid-setup
         return True
 
     monkeypatch.setattr(term.Input, "probe_kitty", probe_and_signal)
@@ -235,7 +236,7 @@ def test_callers_blocked_pending_signal_is_left_alone(pty):
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     try:
         # Aimed at this thread so it stays pending here rather than going to another thread.
-        signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+        signal.raise_signal(signal.SIGTERM)
         with term.Terminal(fd=fd):
             pass
         assert signal.SIGTERM in signal.sigpending()  # still the caller's to handle
@@ -275,7 +276,7 @@ def test_external_sigint_during_setup_is_deferred_until_restored(pty, monkeypatc
     before = attrs(fd)
 
     def probe_and_interrupt(self, timeout=0.5):
-        os.kill(os.getpid(), signal.SIGINT)  # right after the alternate screen switch
+        signal.raise_signal(signal.SIGINT)  # right after the alternate screen switch
         return True
 
     monkeypatch.setattr(term.Input, "probe_kitty", probe_and_interrupt)
@@ -298,12 +299,12 @@ def test_version_flag(monkeypatch, capsys):
 
 
 def _restore_with_signal(fd, written, monkeypatch, send):
-    """Run Terminal's teardown, calling send() right after the kitty pop."""
+    """Run Terminal's teardown, calling send(terminal) right after the kitty pop."""
 
     def write_and_signal(s):
         written.append(s)
         if s == "\x1b[<u":
-            send()
+            send(t)
 
     monkeypatch.setattr(term, "_write", write_and_signal)
     t = term.Terminal(fd=fd)
@@ -317,9 +318,7 @@ def _restore_with_signal(fd, written, monkeypatch, send):
 def test_signal_held_pending_during_restore_exits_after_it(pty, monkeypatch):
     fd, written = pty
     before = attrs(fd)
-    code = _restore_with_signal(
-        fd, written, monkeypatch, lambda: signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
-    )
+    code = _restore_with_signal(fd, written, monkeypatch, lambda t: signal.raise_signal(signal.SIGTERM))
     assert code == 128 + signal.SIGTERM
     assert attrs(fd) == before
     assert written[-1].endswith("\x1b[?1049l")
@@ -329,14 +328,23 @@ def test_signal_held_pending_during_restore_exits_after_it(pty, monkeypatch):
 
 def test_signal_taken_by_another_thread_during_restore_exits_after_it(pty, monkeypatch):
     # The game has other threads (audio, numpy's): a signal sent to the process while this thread
-    # blocks it goes to one of them. That used to hang on Linux.
+    # blocks it goes to one of them. That used to hang on Linux. The other thread handles it
+    # whenever it's next scheduled, so wait until termhero's handler has seen it.
     fd, written = pty
     before = attrs(fd)
     stop = threading.Event()
     other = threading.Thread(target=stop.wait, daemon=True)
     other.start()
+
+    def send_and_wait(t):
+        os.kill(os.getpid(), signal.SIGTERM)
+        deadline = time.monotonic() + 5
+        while t._deferred_signal is None and time.monotonic() < deadline:
+            time.sleep(0.001)  # the main thread runs Python signal handlers between these sleeps
+        assert t._deferred_signal == signal.SIGTERM
+
     try:
-        code = _restore_with_signal(fd, written, monkeypatch, lambda: os.kill(os.getpid(), signal.SIGTERM))
+        code = _restore_with_signal(fd, written, monkeypatch, send_and_wait)
     finally:
         stop.set()
         other.join()
