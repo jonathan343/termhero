@@ -63,7 +63,7 @@ def main() -> None:
     from .library import BUNDLED_SONGS, SongEntry, bundled_songs, default_song_dirs, scan
     from .render import printable
     from .settings import Settings, settings_path
-    from .synth import demo_song
+    from .synth import demo_length, demo_song
     from .term import Terminal
 
     dirs = args.paths or default_song_dirs()
@@ -75,7 +75,13 @@ def main() -> None:
         print(f"scanning {printable(', '.join(str(d) for d in dirs))}…", flush=True)
     entries, errors = scan(dirs)
     entries = [e for e in entries if BUNDLED_SONGS not in (e.path.parents if e.path else ())]
-    demo = SongEntry(path=None, kind="demo", name="Pentatonic Panic", artist="termhero (generated demo)")
+    demo = SongEntry(
+        path=None,
+        kind="demo",
+        name="Pentatonic Panic",
+        artist="termhero (generated demo)",
+        length_ms=round(demo_length() * 1000),
+    )
     home = str(Path.home())
     shown = [str(d).replace(home, "~", 1) for d in dirs]
 

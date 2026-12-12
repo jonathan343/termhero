@@ -571,7 +571,11 @@ class Game:
             tag = "DEMO" if entry.kind == "demo" else "BUILT-IN" if entry.builtin else ""
             duration = mmss(entry.length_ms / 1000) if entry.length_ms else ""
             charter = clip(entry.charter, min(18, w // 3 - len(duration) - 2))
-            rights.append((tag, tag or "  ".join(t for t in (charter, duration) if t)))
+            # The tag takes the charter's place (the artist column already names them); the length stays.
+            if tag and duration and w < 60:  # a narrow screen keeps just the length, leaving the title room
+                rights.append(("", duration))
+                continue
+            rights.append((tag, "  ".join(t for t in (tag or charter, duration) if t)))
         # Bests line up in a column; on a narrow screen a best takes the place of the tag or charter.
         narrow = w < 60
         column = not narrow and any(bests)
@@ -593,7 +597,9 @@ class Game:
             if mark and narrow:
                 c.text(end, yy, right, INK if selected else ACCENT, bold=best.full_combo)
             else:
-                c.text(end, yy, right, sub if selected or not tag else LILAC)
+                c.text(end, yy, right, sub)
+                if tag and not selected:
+                    c.text(end, yy, tag, LILAC)
             if column:  # every row leaves the column free, so titles and artists stay aligned
                 end = min(end, best_x)
                 fc = bool(best and best.full_combo)
@@ -651,7 +657,7 @@ class Game:
         track = f"{INSTRUMENTS[inst][0]} {diff.title()}"
         acc = "flawless" if best.full_combo else f"{best.accuracy:.1f}%"
         full = "   ·   ".join([f"Best {format_score(best.score)}", acc, f"streak {best.streak}", track])
-        return full if len(full) <= width else f"Best {acc} · {track}"
+        return full if len(full) <= width else f"{'Flawless' if best.full_combo else 'Best ' + acc} · {track}"
 
     # -- track select -------------------------------------------------------------
 
