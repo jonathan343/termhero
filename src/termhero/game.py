@@ -47,6 +47,7 @@ LANE_W = 6
 HIGHWAY_W = 5 * LANE_W + 6
 HUD_W = 37
 PLAY_W = HIGHWAY_W + 3 + HUD_W
+SETTING_SECONDS = 2.5
 SUSTAIN_GRACE = 0.08  # releasing this close to the end still counts as finished
 MIN_SUSTAIN = 0.15  # shorter "sustains" (common in .chart files) play as taps
 
@@ -212,6 +213,9 @@ class Game:
         self.stats = Stats()
         self.player: Player | None = None
         self.fps = 0.0
+        self.details = False
+        self.setting_notice = ""
+        self.notice_until = 0.0
         # Song select state.
         self.sel = 0
         self.query = ""
@@ -333,7 +337,20 @@ class Game:
             self.lookahead = min(4.0, round(self.lookahead + 0.1, 2))
         else:
             return False
+        self.show_setting(self.speed_label if key in ("[", "]") else self.offset_label)
         return True
+
+    @property
+    def offset_label(self) -> str:
+        return f"Offset {self.user_offset * 1000:+.0f} ms"
+
+    @property
+    def speed_label(self) -> str:
+        return f"Speed  {self.lookahead:.1f} s on screen"
+
+    def show_setting(self, text: str) -> None:
+        self.setting_notice = text
+        self.notice_until = time.perf_counter() + SETTING_SECONDS
 
     def set_offset(self, value: float) -> None:
         if not math.isfinite(value):
@@ -454,7 +471,8 @@ class Game:
         x = (c.w - w) // 2
         dense = c.h < 20 or len(self.entries) > c.h - 13
         padding = 0 if dense else 1
-        y = masthead(c, x, padding, w, compact=dense and w < 71) + padding
+        inset = max(0, (c.h - max(24, 13 + 2 * len(self.entries))) // 2)
+        y = masthead(c, x, inset + padding, w, compact=dense and w < 71) + padding
         count = f"{len(items)} of {len(self.entries)} songs" if self.searching or self.query else f"{len(items)} songs"
         if self.adding:
             label = "ADD SONGS"
@@ -473,7 +491,7 @@ class Game:
             section(c, x, y, w, "SONG SELECT", count)
 
         # Give short libraries room to breathe. Large libraries fit a full Page Down.
-        list_h = max(1, c.h - (8 if dense else 13))
+        list_h = max(1, c.h - 2 * inset - (8 if dense else 13))
         step = 2 if len(items) * 2 <= list_h else 1
         stacked = step == 2 and w < 55
         top = max(0, min(self.sel - list_h // 2, len(items) - list_h))
@@ -508,43 +526,27 @@ class Game:
         if not items:
             self._center(c, y + 1 + list_h // 2, "No matching songs", DIM)
 
-        foot = y + list_h + 1
-        own = sum(1 for e in self.entries if e.kind != "demo" and not e.builtin)
-        if self.message and time.perf_counter() - self.message[2] < 8:
+        foot = c.h - inset - 4
+        builtins_only = all(e.builtin or e.kind == "demo" for e in self.entries)
+        now = time.perf_counter()
+        if self.message and now - self.message[2] < 8:
             c.text(x, foot, clip(self.message[0], w), self.message[1])
-        elif own:
-            c.text(x, foot, clip(f"{own} songs from {', '.join(self.song_dirs)}", w), DIM)
-        elif w >= 71:
-            c.text(x, foot, "Press A to add Clone Hero songs, or drop a .sng or .zip file here", DIM)
-        else:
-            c.text(x, foot, "Press A to add songs", DIM)
-            c.text(x, foot + 1, "or drop a .sng or .zip here", DIM)
-
-        mode = "Kitty input · press + release" if self.kitty else "Legacy input (tap-only)"
-        offset = f"offset {self.user_offset * 1000:+.0f} ms"
-        speed = f"speed {self.lookahead:.1f} s"
-        if w >= 71:
-            status = c.h - (3 if dense else 4)
-            if status - foot >= 2:
-                c.text(x, status - 1, "─" * w, SEP)
-            c.text(x, status, mode, DIM if self.kitty else LANE_COLORS[2])
-            c.text(x + w - 40, status, "- =", LILAC, bold=True)
-            c.text(x + w - 35, status, offset, DIM)
-            c.text(x + w - 16, status, "[ ]", LILAC, bold=True)
-            c.text(x + w - 11, status, speed, DIM)
-        else:
-            self._center(c, c.h - 4, mode, DIM)
-            self._center(c, c.h - 3, f"-= {offset}   [] {speed}", LILAC)
+        elif now < self.notice_until:
+            self._center(c, foot, self.setting_notice, LILAC)
+        elif builtins_only and not (self.adding or self.searching or self.query):
+            self._center(c, foot, "Drop a .sng, .zip or song folder here", DIM)
+        if not self.kitty:
+            # The only up-front sign that held notes can't be played in this terminal.
+            tap_only = "Tap-only input: held notes finish on their own" if w >= 56 else "Tap-only input"
+            self._center(c, foot + 1, tap_only, LANE_COLORS[2])
 
         if self.adding:
             keys = [("Enter", "add"), ("Esc", "cancel")]
-        elif self.searching:
-            keys = [("↑↓", "move"), ("Enter", "play"), ("Esc", "clear")]
+        elif self.searching or self.query:
+            keys = [("Enter", "play"), ("Esc", "clear")]
         else:
-            keys = [("↑↓", "move"), ("Enter", "play"), ("/", "search")]
-            keys += [("A", "add")] if c.w >= 52 else []
-            keys += [("Q", "clear" if self.query else "quit")]
-        hints(c, c.h - (1 if dense or w < 71 else 2), keys)
+            keys = [("Enter", "play"), ("/", "search"), ("A", "add"), ("Q", "quit")]
+        hints(c, c.h - inset - (1 if dense or w < 71 else 2), keys)
 
     # -- track select -------------------------------------------------------------
 
@@ -584,7 +586,9 @@ class Game:
             w = min(76, c.w - (4 if c.w >= 60 else 2))
             x = (c.w - w) // 2
             roomy = c.h >= 22
-            y = masthead(c, x, 1 if roomy else 0, w, compact=not roomy) + int(roomy)
+            inset = max(0, (c.h - 24) // 2)
+            bottom = c.h - inset
+            y = masthead(c, x, inset + int(roomy), w, compact=not roomy) + int(roomy)
             section(c, x, y, w, "TRACK SELECT")
             if c.h >= 24:
                 y += 1
@@ -624,20 +628,17 @@ class Game:
                 self._center(c, yy, f"{len(track)} note{'s' * (len(track) != 1)}   ·   {mmss(length)}", TEXT)
                 if opens:
                     self._center(c, yy + 1, f"{opens} open note{'s' * (opens != 1)} on Space", LILAC)
-                if yy + 3 <= c.h - 5:
+                if yy + 3 <= bottom - 5:
                     # Preview the fret colours before the song starts.
                     left = (c.w - HIGHWAY_W) // 2
                     for lane in range(5):
                         key = LANE_KEYS[lane].upper().center(LANE_W)
-                        c.text(self.lane_x(left, lane), c.h - 5, key, INK, LANE_COLORS[lane], bold=True)
+                        c.text(self.lane_x(left, lane), bottom - 5, key, INK, LANE_COLORS[lane], bold=True)
             else:
                 self._center(c, yy, "Not charted", ERROR)
-            keys = [("↑↓", "instrument"), ("←→", "difficulty"), ("Enter", "play"), ("Esc", "back")]
-            if c.w < 54:
-                hints(c, c.h - 2, keys[:2])
-                hints(c, c.h - 1, keys[2:])
-            else:
-                hints(c, c.h - (2 if roomy else 1), keys)
+            if time.perf_counter() < self.notice_until:
+                self._center(c, bottom - 3, self.setting_notice, LILAC)
+            hints(c, bottom - (2 if roomy else 1), [("Enter", "play"), ("Esc", "back")])
 
         result = self.menu(draw, on_key)
         return None if result == "back" else result
@@ -672,6 +673,8 @@ class Game:
         self.max_dur = max((n.dur for n in notes), default=0.0)
         self.beat_times = [t for t, _ in song.beat_lines]
         self.stats = Stats()
+        self.details = False
+        self.notice_until = 0.0
         self.first_pending = 0
         self.sustains: list[Note] = []
         self.held: set[int] = set()
@@ -722,6 +725,7 @@ class Game:
                 if next_frame < t - frame:
                     next_frame = t + frame
         finally:
+            self.notice_until = 0.0
             self.user_offset = self.player.user_offset
             self.player.close()
             self.player = None
@@ -755,14 +759,17 @@ class Game:
                     self.release(lane, t)
             return None
         if ev.kind in (PRESS, REPEAT):
-            if key == "c" and ev.kind == PRESS:
+            if key == "i" and ev.kind == PRESS:
+                self.details = not self.details
+            elif key == "c" and ev.kind == PRESS:
                 if len(self.stats.recent_errors) >= 5:
                     self.set_offset(self.user_offset + statistics.mean(self.stats.recent_errors))
                     self.stats.recent_errors.clear()
-            elif key == "up":
-                self.lookahead = max(0.6, round(self.lookahead - 0.1, 2))
-            elif key == "down":
-                self.lookahead = min(4.0, round(self.lookahead + 0.1, 2))
+                    self.show_setting(self.offset_label)
+                else:
+                    self.show_setting(f"{self.offset_label} · Need 5 hits")
+            elif key in ("up", "down"):
+                self.adjust_settings("[" if key == "up" else "]")
             else:
                 self.adjust_settings(key)
         return None
@@ -892,8 +899,8 @@ class Game:
 
     # -- drawing --------------------------------------------------------------
 
-    def lane_x(self, hx: int, lane: int) -> int:
-        return hx + 1 + lane * (LANE_W + 1)
+    def lane_x(self, hx: int, lane: int, lane_w: int = LANE_W) -> int:
+        return hx + 1 + lane * (lane_w + 1)
 
     def draw_play(self, c: Canvas, now: float) -> None:
         if c.w < HIGHWAY_W + 4 or c.h < 16:
@@ -902,7 +909,12 @@ class Game:
             return
         song = self.song
         show_hud = c.w >= PLAY_W + 2 and c.h >= 20
-        hx = (c.w - (PLAY_W if show_hud else HIGHWAY_W)) // 2
+        # Grow in pairs of cells so the two-cell sustain stays centred.
+        extra = min(3, max(0, (c.w - 80) // 30)) if show_hud else 0
+        lane_w = LANE_W + 2 * extra
+        highway_w = 5 * lane_w + 6
+        gap = 3 + 2 * extra
+        hx = (c.w - highway_w - (gap + HUD_W if show_hud else 0)) // 2
         top, strike = 1, c.h - 5
         span = strike + 0.5 - top
         perf = time.perf_counter()
@@ -911,27 +923,27 @@ class Game:
             return strike + 0.5 - (t - now) / self.lookahead * span
 
         # Fixed rails, with a pool of lane colour just above each fret.
-        c.fill(hx, top, HIGHWAY_W, strike - top + 1, LANE_BG)
+        c.fill(hx, top, highway_w, strike - top + 1, LANE_BG)
         for k in range(6):
-            x = hx + k * (LANE_W + 1)
+            x = hx + k * (lane_w + 1)
             for y in range(top, strike):
                 c.set(x, y, "│", SEP)
             c.set(x, strike, "┼", DIM)
         c.set(hx, strike, "»", TEXT, bold=True)
-        c.set(hx + HIGHWAY_W - 1, strike, "«", TEXT, bold=True)
+        c.set(hx + highway_w - 1, strike, "«", TEXT, bold=True)
 
         open_flash = perf - self.last_hit[OPEN_LANE] < 0.12
         for lane in range(5):
             col = LANE_COLORS[OPEN_LANE if open_flash else lane]
-            x = self.lane_x(hx, lane)
+            x = self.lane_x(hx, lane, lane_w)
             flash = open_flash or perf - self.last_hit[lane] < 0.12
             pressed = self.is_pressed(lane, perf)
             for dy in range(1, 4):
                 glow = (4 - dy) * (0.12 if flash else 0.06 if pressed else 0.025)
-                c.fill(x, strike - dy, LANE_W, 1, mix(LANE_BG, col, glow))
+                c.fill(x, strike - dy, lane_w, 1, mix(LANE_BG, col, glow))
             bg = mix(col, TEXT, 0.55) if flash else mix(LANE_BG, col, 0.55 if pressed else 0.2)
-            c.text(x, strike, "━" * LANE_W, TEXT if flash else col, bg)
-            key = LANE_KEYS[lane].upper().center(LANE_W)
+            c.text(x, strike, "━" * lane_w, TEXT if flash else col, bg)
+            key = LANE_KEYS[lane].upper().center(lane_w)
             c.text(x, strike + 1, key, INK if pressed or flash else col, col if pressed or flash else PANEL, bold=True)
 
         lo = bisect_left(self.beat_times, now)
@@ -939,13 +951,14 @@ class Game:
         for t, is_bar in song.beat_lines[lo:hi]:
             y = int(yc(t))
             if top <= y < strike:
+                line = "─" * lane_w if is_bar else "·" + " " * (lane_w - 2) + "·"
                 for lane in range(5):
-                    x = self.lane_x(hx, lane)
-                    c.text(x, y, "──────" if is_bar else "·    ·", BAR_LINE if is_bar else BEAT_LINE)
+                    x = self.lane_x(hx, lane, lane_w)
+                    c.text(x, y, line, BAR_LINE if is_bar else BEAT_LINE)
                     if is_bar:
                         c.set(x - 1, y, "┼" if lane else "├", BAR_LINE)
                 if is_bar:
-                    c.set(hx + HIGHWAY_W - 1, y, "┤", BAR_LINE)
+                    c.set(hx + highway_w - 1, y, "┤", BAR_LINE)
 
         # Notes (tails first, then gems).
         horizon = now + self.lookahead * 1.05
@@ -954,51 +967,70 @@ class Game:
         visible = [n for n in song.notes[lo:hi] if n.time + n.dur >= now - 0.3]
         for n in visible:
             if n.dur > 0:
-                self.draw_tail(c, hx, n, yc, top, strike)
+                lane = 2 if n.lane == OPEN_LANE else n.lane
+                x = self.lane_x(hx, lane, lane_w) + lane_w // 2 - 1
+                self.draw_tail(c, x, n, yc, top, strike)
         for n in visible:
             if n.state == HIT:
                 continue
             col = MISS_GRAY if n.state == MISSED else LANE_COLORS[n.lane]
             if n.lane == OPEN_LANE:
-                self.draw_gem(c, hx + 1, HIGHWAY_W - 2, yc(n.time), col, top, strike)
+                self.draw_gem(c, hx + 1, highway_w - 2, yc(n.time), col, top, strike)
             else:
-                self.draw_gem(c, self.lane_x(hx, n.lane) + 1, LANE_W - 2, yc(n.time), col, top, strike)
+                self.draw_gem(c, self.lane_x(hx, n.lane, lane_w) + 1, lane_w - 2, yc(n.time), col, top, strike)
 
-        # The playhead stays at the far edge of the player's field of view.
-        elapsed, duration = mmss(now), mmss(self.duration)
-        c.text(hx, 0, elapsed, TEXT)
-        c.text(hx + HIGHWAY_W - len(duration), 0, duration, DIM)
-        width = HIGHWAY_W - len(elapsed) - len(duration) - 2
-        pos = hx + len(elapsed) + 1
+        if not self.player or not self.player.started:
+            c.text(hx + highway_w // 2 - 8, top + 3, " Starting audio… ", INK, ACCENT, bold=True)
+
+        # On narrow screens diagnostics take only the margins, never the lanes.
+        if not show_hud and self.details:
+            self.draw_compact_details(c)
+            return
+
+        label = mmss(now) if show_hud else clip(song.title, 17)
+        duration = " " + mmss(self.duration) if show_hud else ""
+        c.text(hx, 0, label, TEXT)
+        c.text(hx + highway_w - len(duration), 0, duration, DIM)
+        width = highway_w - len(label) - len(duration) - 1
+        pos = hx + len(label) + 1
         frac = max(0.0, min(1.0, now / self.duration)) if self.duration > 0 else 0.0
         filled = int(frac * (width - 1))
         c.text(pos, 0, "━" * filled + "╸", ACCENT)
         c.text(pos + filled + 1, 0, "─" * (width - filled - 1), SEP)
 
-        s = self.stats
         if self.judgment and perf - self.judgment[3] < 0.7:
-            text, col, err, when = self.judgment
-            msg = text if text == "MISS" else f"{text}  {err * 1000:+.0f} ms"
-            x = hx + (HIGHWAY_W - len(msg)) // 2
-            y = strike + 2
-            c.text(x, y, msg, col, bold=True)
-            # Two short pulses travel outwards on a hit.
-            gap = 2 + int(min(1, (perf - when) / 0.18) * 4)
-            c.text(x - gap - 2, y, "━━", col)
-            c.text(x + len(msg) + gap, y, "━━", col)
+            tier, col, err, _ = self.judgment
+            y = strike + (3 if show_hud else 2)
+            if tier == "MISS":
+                c.text(hx, y, tier.center(highway_w), col, bold=True)
+            else:
+                ms = round(err * 1000)
+                timing = f"{abs(ms)} ms {'early' if ms < 0 else 'late'}" if ms else "on time"
+                c.text(hx + highway_w // 2 - 10, y, tier.rjust(7), col, bold=True)
+                c.text(hx + highway_w // 2 - 1, y, timing, DIM)
 
-        y = strike + 4
-        c.text(hx, y, "STREAK", DIM)
-        c.text(hx + 7, y, str(s.streak), TEXT, bold=True)
-        lit = 10 if s.multiplier == 4 else s.streak % 10
-        c.text(hx + 19, y, "▐" * lit, ACCENT)
-        c.text(hx + 19 + lit, y, "▐" * (10 - lit), SEP)
-        c.text(hx + 32, y, f" ×{s.multiplier} ", INK, ACCENT, bold=True)
-
-        if not self.player or not self.player.started:
-            c.text(hx + 9, top + 3, " Starting audio… ", INK, ACCENT, bold=True)
+        s = self.stats
+        judged = s.hits + s.counts["MISS"]
+        acc = s.hits / judged * 100 if judged else 100.0
         if show_hud:
-            self.draw_hud(c, hx + HIGHWAY_W + 3)
+            self.draw_hud(c, hx + highway_w + gap, acc, perf)
+        else:
+            if perf < self.notice_until:
+                self._center(c, strike + 3, self.setting_notice, LILAC)
+            else:
+                c.text(hx, strike + 3, f"SCORE {format_score(s.score)}", ACCENT)
+                c.text(hx + 18, strike + 3, f"{acc:5.1f}%", TEXT)
+                c.text(hx + 27, strike + 3, "I details", DIM)
+            self.draw_streak(c, hx, strike + 4)
+
+    def draw_streak(self, c: Canvas, x: int, y: int) -> None:
+        s = self.stats
+        c.text(x, y, "STREAK", DIM)
+        c.text(x + 7, y, str(s.streak), TEXT, bold=True)
+        lit = 10 if s.multiplier == 4 else s.streak % 10
+        c.text(x + 19, y, "▐" * lit, ACCENT)
+        c.text(x + 19 + lit, y, "▐" * (10 - lit), SEP)
+        c.text(x + 32, y, f" ×{s.multiplier} ", INK, ACCENT, bold=True)
 
     def is_pressed(self, lane: int, perf: float) -> bool:
         if self.kitty and not self.autoplay:
@@ -1022,7 +1054,7 @@ class Game:
             if top <= r + 1 <= strike and k:
                 c.set(x, r + 1, LOWER[8 - k], c.bg[r + 1][x], face)
 
-    def draw_tail(self, c: Canvas, hx: int, n: Note, yc, top: int, strike: int) -> None:
+    def draw_tail(self, c: Canvas, x: int, n: Note, yc, top: int, strike: int) -> None:
         if n.sustain_end_state == "done":
             return
         base = LANE_COLORS[n.lane]
@@ -1032,8 +1064,6 @@ class Game:
         end_y = max(float(top), yc(n.time + n.dur))
         if end_y >= start_y:
             return
-        lane = 2 if n.lane == OPEN_LANE else n.lane
-        x = self.lane_x(hx, lane) + 2
         r_top = math.floor(end_y)
         cap = LOWER[max(1, round((1 - (end_y - r_top)) * 8))]
         light = mix(base, TEXT, 0.35) if n.holding else scale(base, 0.75)
@@ -1051,65 +1081,95 @@ class Game:
             c.text(start, y, label.center(size), color, PANEL, bold=True)
             c.text(start, y + 1, str(value).center(size), TEXT, PANEL)
 
-    def draw_hud(self, c: Canvas, x: int) -> None:
-        s, p, song = self.stats, self.player, self.song
+    def draw_hud(self, c: Canvas, x: int, acc: float, perf: float) -> None:
+        s, song = self.stats, self.song
         w = HUD_W
-        judged = s.hits + s.counts["MISS"]
-        acc = s.hits / judged * 100 if judged else 100.0
-
-        def pair(y: int, left: str, right: str, color: Color = TEXT) -> None:
-            right = clip(right, w - len(left) - 1)
-            c.text(x, y, left, color)
-            c.text(x + w - len(right), y, right, color)
-
         c.text(x, 0, "▂▅█▃▆", PINK)
         c.text(x + 7, 0, clip(song.title, w - 7), TEXT, bold=True)
         c.text(x + 7, 1, clip(song.artist, w - 7), DIM)
-        pair(2, song.track_label, "AUTOPLAY" if self.autoplay else "", LILAC)
+        c.text(x + 7, 2, song.track_label, LILAC)
+        if self.autoplay:
+            c.text(x + w - 8, 2, "AUTOPLAY", DIM)
 
         score = format_score(s.score)
         accuracy = f"{acc:.1f}% accuracy"
+        # Reserve 15 rows below the streak for counts, calibration and diagnostics.
+        streak_y = min(c.h // 2, c.h - 16) if self.details else c.h // 2
         if c.h >= 24:
-            section(c, x, 3, w, "SCORE", accuracy)
-            draw_score(c, x, 4, w, score)
-            y = 7
+            y = min(c.h // 4, streak_y - 4)
+            section(c, x, y, w, "SCORE", accuracy)
+            draw_score(c, x, y + 1, w, score)
         else:
-            pair(3, f"SCORE  {score}", accuracy, ACCENT)
-            y = 4
-        pair(y, f"Notes {judged}/{len(song.notes)}", f"Best streak {s.best_streak}")
-        self.draw_counts(c, x, y + 2, w)
+            y = min(5, streak_y - 1)
+            c.text(x, y, f"SCORE  {score}", ACCENT, bold=True)
+            c.text(x + w - len(accuracy), y, accuracy, TEXT)
+        self.draw_streak(c, x, streak_y)
 
-        y += 5
-        last, color = "—", DIM
-        if self.judgment:
-            tier, color, err, _ = self.judgment
-            last = tier if tier == "MISS" else f"{tier} {err * 1000:+.0f} ms {'late' if err > 0 else 'early'}"
-        section(c, x, y, w, "TIMING", last, color)
-        errs = list(s.recent_errors)
+        if self.details:
+            self.draw_details(c, x, streak_y + 2)
+            c.text(x, c.h - 1, "I hide details", DIM)
+            return
+
+        # The marker uses the same recent hits as auto-calibration.
+        y = c.h * 3 // 4 - 1
+        c.text(x, y, "early", DIM)
+        c.text(x + 6, y, "─" * 12 + "┼" + "─" * 12, SEP)
+        c.text(x + w - 4, y, "late", DIM)
+        if s.recent_errors:
+            mean = sum(s.recent_errors) / len(s.recent_errors)
+            c.set(x + 18 + round(12 * mean / OK), y, "◆", LILAC)
+        if perf < self.notice_until:
+            c.text(x, y + 2, self.setting_notice, LILAC)
+        c.text(x, c.h - 2, "I details", DIM)
+        c.text(x + w - 10, c.h - 2, "Q end song", DIM)
+
+    def draw_details(self, c: Canvas, x: int, y: int) -> None:
+        s, p = self.stats, self.player
+        w = HUD_W
+
+        def pair(row: int, left: str, right: str, color: Color = DIM) -> None:
+            right = clip(right, w - len(left) - 1)
+            c.text(x, row, left, color)
+            c.text(x + w - len(right), row, right, color)
+
+        pair(y, f"Notes {s.hits + s.counts['MISS']}/{len(self.song.notes)}", f"Best streak {s.best_streak}")
+        self.draw_counts(c, x, y + 1, w)
+        y = max(y + 4, c.h * 3 // 4 - 4)
+        errs = s.recent_errors
         buckets = [0] * 25
         for e in errs:
             k = int((e + OK) / (2 * OK) * (len(buckets) - 1) + 0.5)
             buckets[max(0, min(len(buckets) - 1, k))] += 1
         peak = max(buckets) or 1
-        pair(y + 1, "early", "late", DIM)
+        pair(y, "early", "late")
         for k, v in enumerate(buckets):
             ch = LOWER[math.ceil(v / peak * 8)] if v else ("┼" if k == len(buckets) // 2 else "·")
-            c.set(x + 6 + k, y + 1, ch, ACCENT if v else DIM)
-        if len(errs) >= 2:
+            c.set(x + 6 + k, y, ch, ACCENT if v else DIM)
+        if errs:
             mean, sd = statistics.mean(errs) * 1000, statistics.pstdev(errs) * 1000
-            pair(y + 2, f"Mean {mean:+.1f} ms  SD {sd:.1f} ms", f"n={len(errs)}", DIM)
-        else:
-            c.text(x, y + 2, "Hit some notes…", DIM)
-        pair(y + 3, f"Offset {self.user_offset * 1000:+.0f} ms", "- = adjust   C auto")
-        pair(y + 4, f"Speed  {self.lookahead:.1f} s on screen", "↑ ↓")
-
-        y = c.h - 6
+            pair(y + 1, f"Mean {mean:+.1f} ms  SD {sd:.1f} ms", f"n={len(errs)}")
+        pair(y + 2, self.offset_label, "- = adjust   C auto", TEXT)
+        pair(y + 3, self.speed_label, "↑ ↓", TEXT)
+        y = c.h - 5
         section(c, x, y, w, "SYSTEM", f"{self.fps:.0f} FPS", DIM)
-        pair(y + 1, "Input", "Kitty · press + release" if self.kitty else "Legacy · tap-only", DIM)
+        pair(y + 1, "Input", "Kitty · press + release" if self.kitty else "Legacy · tap-only")
         if p:
-            pair(y + 2, "Audio", f"{p.backend} · {p.sr / 1000:g} kHz · {p.period_ms:.0f} ms", DIM)
-            pair(y + 3, "Clock", f"≈{p.latency * 1000:.0f} ms latency  {p.jitter_ms:.2f} ms jitter", DIM)
-        pair(y + 5, "Q  end song", "Ctrl+C  quit", LILAC)
+            pair(y + 2, "Audio", f"{p.backend} · {p.sr / 1000:g} kHz · {p.period_ms:.0f} ms")
+            pair(y + 3, "Clock", f"≈{p.latency * 1000:.0f} ms latency  {p.jitter_ms:.2f} ms jitter")
+
+    def draw_compact_details(self, c: Canvas) -> None:
+        p, s = self.player, self.stats
+        mode = "Kitty" if self.kitty else "Legacy"
+        if p:
+            self._center(c, 0, f"{p.backend}  {p.sr / 1000:g} kHz  {p.period_ms:.0f} ms   {self.fps:.0f} FPS", DIM)
+            self._center(c, c.h - 3, f"{mode}  ≈{p.latency * 1000:.0f} ms latency  {p.jitter_ms:.2f} ms jitter", DIM)
+        errs = s.recent_errors
+        timing = "No hits yet"
+        if errs:
+            mean, sd = statistics.mean(errs) * 1000, statistics.pstdev(errs) * 1000
+            timing = f"Mean {mean:+.0f}  SD {sd:.0f} ms  n={len(errs)}"
+        self._center(c, c.h - 2, f"{timing}   Ghost {s.ghosts}", TEXT)
+        self._center(c, c.h - 1, f"{self.offset_label}  Speed {self.lookahead:.1f} s  I hide", LILAC)
 
     def _center(self, c: Canvas, y: int, s: str, col: Color = TEXT, bold: bool = False) -> None:
         s = s[: c.w]
@@ -1139,18 +1199,22 @@ class Game:
             self._center(c, y + 1, f"Accuracy {acc:.1f}%   Best streak {s.best_streak}")
             y += 3
         self.draw_counts(c, x, y, w)
-        self._center(c, y + 3, f"Sustains   {s.sustains_done} held   {s.sustains_dropped} dropped", TEXT)
+        if s.sustains_done or s.sustains_dropped:
+            self._center(c, y + 3, f"Sustains   {s.sustains_done} held   {s.sustains_dropped} dropped", TEXT)
         if len(s.all_errors) >= 5:
             mean = statistics.mean(s.all_errors) * 1000
             sd = statistics.pstdev(s.all_errors) * 1000
             self._center(c, y + 5, f"Mean {mean:+.1f} ms  SD {sd:.1f} ms  {len(s.all_errors)} hits", DIM)
             hint = (
-                "You hit late. Try a higher offset"
+                "You hit late. Press = to raise offset"
                 if mean > 8
-                else "You hit early. Try a lower offset"
+                else "You hit early. Press - to lower offset"
                 if mean < -8
                 else "Timing looks centred"
             )
             self._center(c, y + 6, hint, LILAC)
-        self._center(c, y + 7, f"Audio offset  {self.user_offset * 1000:+.0f} ms   - / =", TEXT)
+        if time.perf_counter() < self.notice_until:
+            self._center(c, y + 7, self.setting_notice, LILAC)
+        elif len(s.all_errors) >= 5:
+            self._center(c, y + 7, self.offset_label, TEXT)
         hints(c, y + 9, [("Space", "play again"), ("Esc", "song list")])

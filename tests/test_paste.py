@@ -131,10 +131,35 @@ def test_a_paste_while_searching_goes_into_the_query(game):
 
 def test_add_hint_and_empty_library_tip_fit_every_width(game):
     game.entries = game.entries[:1]
-    wide = screen(game, 80, 24)
-    assert "A add" in wide[-2] and any("Press A to add Clone Hero songs" in r for r in wide)
-    narrow = screen(game, 40, 16)
-    assert "A add" not in narrow[-1] and "Q quit" in narrow[-1]
-    assert any("Press A to add songs" in r for r in narrow)
+    for width, height, footer in [(80, 24, -2), (40, 16, -1)]:
+        rows = screen(game, width, height)
+        assert rows[footer].split() == ["Enter", "play", "/", "search", "A", "add", "Q", "quit"]
+        assert rows[-4].strip() == "Drop a .sng, .zip or song folder here"
     game.adding, game.add_text = True, "/a/very/long/path/" * 10
     assert any(r.rstrip().endswith("ADD SONGS") and "path/▏" in r for r in screen(game, 40, 16))
+
+
+def test_song_list_settings_are_temporary_and_leave_errors_visible(game, monkeypatch):
+    now = 10.0
+    monkeypatch.setattr("termhero.game.time.perf_counter", lambda: now)
+    rows = screen(game)
+    assert rows[-2].strip() == "Enter play    / search    A add    Q quit"
+    assert all("input" not in row and "Offset" not in row and "Speed" not in row for row in rows)
+    game.song_select_key("=")
+    assert screen(game)[-4].strip() == "Offset +5 ms"
+    game.song_select_key("]")
+    assert screen(game)[-4].strip() == "Speed  1.7 s on screen"
+    game.message = ("Could not load chart", ERROR, now)
+    assert screen(game)[-4].strip() == "Could not load chart"
+    now += 9
+    assert screen(game) == rows
+
+
+@pytest.mark.parametrize(("width", "height", "text"), [(80, 24, "Tap-only input: held notes finish on their own"),
+                                                       (40, 16, "Tap-only input")])  # fmt: skip
+def test_song_list_warns_when_held_notes_cant_be_played(game, width, height, text):
+    assert not any("Tap-only" in row for row in screen(game, width, height))  # kitty input: nothing to say
+    game.kitty = False
+    rows = screen(game, width, height)
+    [row] = [r for r in rows if "Tap-only" in r]
+    assert row.strip() == text

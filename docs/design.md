@@ -8,10 +8,10 @@ Plum black `#100D18` and raised plum `#231D30` carry ivory text `#FAF6ED` and mu
 
 ## Screens
 
-- **Song select** numbers the songs like a track list. Short lists get extra space, large ones fit a full page, and search keeps the cursor and match count visible.
+- **Song select** keeps the numbered track list and drops the permanent settings line, leaving room for search, import messages and errors. A yellow line appears only in terminals that can't report key releases, warning that held notes finish on their own.
 - **Loading** keeps the song and artist still while the current decoding step changes underneath.
 - **Track select** highlights the active row, difficulty and note count together. A preview of the five keys introduces the fret colours when space allows.
-- **Play** uses shaded gems, two-tone sustains and a brief glow at the strike line. A ten-segment meter shows progress toward the next multiplier. The HUD groups timing and calibration together and keeps system details quiet.
-- **Results** repeats the score and judgment strip, then pairs the timing summary with offset advice and replay controls.
+- **Play** keeps attention on the highway. Each judgment appears once below the frets. The block score, accuracy and streak share the side column with a single mark for average timing. Offset and speed appear briefly when adjusted. Press `i` to keep them visible and inspect recent hits, input and audio diagnostics.
+- **Results** gives judgment counts, best streak and timing advice room after the song. Sustain totals appear only when there were holds to score.
 
-The full layout targets 80×24. The HUD switches to a one-line score at 20–23 rows. Below 78 columns or 20 rows, the highway stands alone down to 40×16.
+At 80×24 the highway and HUD sit side by side. Wider screens give the lanes more space. At 20–23 rows the score fits on one line. Below 78 columns or 20 rows, the HUD and details share the margins above and below the lanes, keeping every note visible down to 40×16.

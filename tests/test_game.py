@@ -9,13 +9,18 @@ from termhero.chart import HIT, INSTRUMENTS, MISSED, OPEN_LANE, Note, Song
 from termhero.game import ACCENT, LANE_COLORS, Game, Stats
 from termhero.library import SongEntry
 from termhero.render import Canvas
-from termhero.term import PRESS, RELEASE, KeyEvent
+from termhero.term import PRESS, RELEASE, REPEAT, KeyEvent
 
 
 class FakePlayer:
     started = True
     lead_target = 1.0
     user_offset = 0.0
+    backend = "Core Audio"
+    sr = 44100
+    period_ms = 10.0
+    latency = 0.03
+    jitter_ms = 0.03
 
     def song_time(self, t=None):
         return t
@@ -414,34 +419,135 @@ def test_exact_150ms_sustains_survive_float_subtraction(monkeypatch):
     assert all(n.dur > 0 for n in g.song.notes[:-1])
 
 
-def draw_80x24(g):
+def draw_play(g, width=80, height=24):
     # The per-song state play() sets up, which make_game skips.
     g.duration = g.song.duration
     g.note_times = [n.time for n in g.song.notes]
-    g.max_dur = 0.0
-    g.beat_times = []
-    g.judgment = None
-    c = Canvas(80, 24)
+    g.max_dur = max((n.dur for n in g.song.notes), default=0)
+    g.beat_times = [t for t, _ in g.song.beat_lines]
+    c = Canvas(width, height)
     g.draw_play(c, 0.5)
     return ["".join(row).rstrip() for row in c.ch]
 
 
-def test_hud_fits_an_80x24_terminal():
+def test_default_hud_has_one_judgment_and_no_diagnostics(monkeypatch):
+    monkeypatch.setattr("termhero.game.time.perf_counter", lambda: 10.0)
+    g = make_game([Note(0.2, 0), Note(0.475, 1), Note(1.0, 2)])
+    press(g, "s", 0.5)
+    rows = draw_play(g)
+    screen = "\n".join(rows)
+    assert rows[0].startswith("  0:00 ") and "╸" in rows[0] and "0:02" in rows[0]
+    assert "SCORE" in rows[6] and rows[6].endswith("50.0% accuracy")
+    assert rows[7][41:] == "▄█  █▀█ █▀█"  # 100 in the block type
+    assert rows[12][41:].split() == ["STREAK", "1", "▐" * 10, "×1"]
+    assert rows[17].index("◆") > rows[17].index("┼")
+    assert rows[22].split() == ["PERFECT", "25", "ms", "late", "I", "details", "Q", "end", "song"]
+    assert screen.count("PERFECT") == 1
+    for label in (
+        "SYSTEM",
+        "FPS",
+        "Kitty",
+        "Audio",
+        "Clock",
+        "Mean",
+        "SD",
+        "Offset",
+        "Speed",
+        "Notes",
+        "Best streak",
+        "GREAT",
+        "MISS",
+        "GHOST",
+        "Ctrl+C",
+    ):
+        assert label not in screen
+
+
+def test_details_fit_an_80x24_terminal_and_only_toggle_on_press():
     g = make_game([Note(1.0, 0)])
     g.user_offset = -1.0  # the widest offset
-    g.player = SimpleNamespace(
-        **vars(FakePlayer), backend="Core Audio", sr=44100, period_ms=10.0, latency=0.03, jitter_ms=0.03
-    )
-    rows = draw_80x24(g)
-    assert rows[20][41:] == "Audio   Core Audio · 44.1 kHz · 10 ms"
-    assert rows[15][41:] == "Offset -1000 ms   - = adjust   C auto"
+    g.stats.recent_errors.extend([0.01, 0.03])
+    g.stats.ghosts = 4
+    before = draw_play(g)
+    press(g, "i", 1.0)
+    g.handle(KeyEvent("i", REPEAT, 1.1))
+    release(g, "i", 1.2)
+    rows = draw_play(g)
+    assert [r[:38].rstrip() for r in rows] == [r[:38].rstrip() for r in before]
+    assert rows[11][41:].split() == ["PERFECT", "GREAT", "OK", "MISS", "GHOST"]
+    assert rows[12][41:].split() == ["0", "0", "0", "0", "4"]
+    assert rows[15][41:] == "Mean +20.0 ms  SD 10.0 ms         n=2"
+    assert rows[16][41:] == "Offset -1000 ms   - = adjust   C auto"
+    assert rows[17][41:].startswith("Speed  1.6 s on screen")
+    assert "SYSTEM" in rows[19] and "FPS" in rows[19]
+    assert rows[20].endswith("Kitty · press + release")
+    assert rows[21][41:] == "Audio   Core Audio · 44.1 kHz · 10 ms"
+    assert rows[22][41:] == "Clock  ≈30 ms latency  0.03 ms jitter"
+    assert rows[23].endswith("I hide details")
+    press(g, "i", 1.3)
+    assert draw_play(g) == before
+    assert g.stats.ghosts == 4 and g.first_pending == 0 and not g.held
+
+
+@pytest.mark.parametrize(("width", "height"), [(40, 16), (78, 20), (80, 24), (200, 50)])
+def test_adjustments_are_temporary_and_do_not_cover_judgment(monkeypatch, width, height):
+    now = 100.0
+    monkeypatch.setattr("termhero.game.time.perf_counter", lambda: now)
+    g = make_game([Note(0.52, 0)])
+    press(g, "a", 0.5)
+
+    def screen():
+        return "\n".join(draw_play(g, width, height))
+
+    press(g, "-", 0.6)
+    assert "Offset -5 ms" in screen() and "PERFECT  20 ms early" in screen()
+    press(g, "c", 0.7)
+    assert "Need 5 hits" in screen() and g.user_offset == -0.005
+    g.stats.recent_errors.extend([-0.02] * 4)
+    press(g, "c", 0.8)
+    assert "Offset -25 ms" in screen() and not g.stats.recent_errors
+    now += 3
+    assert "Offset" not in screen() and "PERFECT" not in screen()
+    for key, speed in [("up", "1.5"), ("down", "1.6"), ("]", "1.7"), ("[", "1.6")]:
+        press(g, key, 1.0)
+        assert f"Speed  {speed} s on screen" in screen()
+    now += 3
+    assert "Speed" not in screen()
+
+
+def test_compact_hud_and_details_keep_the_entire_highway():
+    g = make_game([Note(0.8, OPEN_LANE, dur=0.4)], kitty=False)
+    g.song.title = "War of Freedom"
+    g.stats.recent_errors.extend([-0.020, -0.040])
+    g.user_offset = -1
+    rows = draw_play(g, 40, 16)
+    assert rows[0].startswith("  War of Freedom ") and "╸" in rows[0]
+    assert rows[14].split() == ["SCORE", "0", "100.0%", "I", "details"]
+    press(g, "i", 1.0)
+    details = draw_play(g, 40, 16)
+    assert details[1:13] == rows[1:13]
+    assert details[0].strip() == "Core Audio  44.1 kHz  10 ms   0 FPS"
+    assert details[13].strip() == "Legacy  ≈30 ms latency  0.03 ms jitter"
+    assert details[14].strip() == "Mean -30  SD 10 ms  n=2   Ghost 0"
+    assert details[15].strip() == "Offset -1000 ms  Speed 1.6 s  I hide"
+    press(g, "i", 1.2)
+    assert draw_play(g, 40, 16) == rows
+
+
+def test_wide_lanes_keep_sustain_and_key_centred():
+    g = make_game([Note(1.0, 2, dur=1.0)])
+    rows = draw_play(g, 200, 50)
+    assert rows[45].split("»")[1].split("«")[0] == "┼".join(["━" * 12] * 5)
+    assert rows[46].split() == list("ASDFG")
+    assert rows[20].index("██") == rows[46].index("D")
+    assert "100.0% accuracy" in rows[12]
 
 
 def test_hud_marks_values_cut_off_at_the_edge():
     g = make_game([Note(1.0, 0)])
     g.player = None
     g.song.title = "A Song With A Title Far Too Long For The HUD"
-    rows = draw_80x24(g)
+    rows = draw_play(g)
     assert rows[0][41:] == "▂▅█▃▆  A Song With A Title Far Too L…"
     assert len(rows[0]) == 78
 
@@ -483,7 +589,7 @@ def test_search_keeps_cursor_and_count_visible_on_long_queries():
 def test_minimum_highway_keeps_key_feedback_and_multiplier():
     g = make_game([Note(1.0, 0)])
     g.player = None
-    draw_80x24(g)
+    draw_play(g)
     g.held.add(0)
     g.stats.streak = 12
     c = Canvas(40, 16)
@@ -492,3 +598,22 @@ def test_minimum_highway_keeps_key_feedback_and_multiplier():
     assert c.bg[12][c.ch[12].index("A")] == LANE_COLORS[0]
     assert "".join(c.ch[15]).split() == ["STREAK", "12", "▐" * 10, "×2"]
     assert c.fg[15].count(ACCENT) == 2
+
+
+@pytest.mark.parametrize(("width", "height"), [(40, 16), (80, 24)])
+def test_results_show_full_song_timing_and_offset_advice(width, height):
+    g = make_game([Note(float(i), 0) for i in range(5)])
+    for i in range(5):
+        press(g, "a", i + 0.025)
+    press(g, "g", 5.0)
+    g.stats.recent_errors.clear()  # results still use the whole song
+    c = Canvas(width, height)
+    g.draw_results(c)
+    rows = ["".join(row).strip() for row in c.ch]
+    counts = next(i for i, row in enumerate(rows) if row.startswith("PERFECT"))
+    assert rows[counts].split() == ["PERFECT", "GREAT", "OK", "MISS", "GHOST"]
+    assert rows[counts + 1].split() == ["5", "0", "0", "0", "1"]
+    assert "Mean +25.0 ms  SD 0.0 ms  5 hits" in rows
+    assert "You hit late. Press = to raise offset" in rows
+    assert "Offset +0 ms" in rows
+    assert not any("Sustains" in row for row in rows)
