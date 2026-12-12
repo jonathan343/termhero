@@ -1,5 +1,0 @@
-{
-  "type": "feature",
-  "category": "cli",
-  "description": "Add songs to your library with termhero add, from .sng files, .zip archives (including packs of many songs) and song folders. Each song is checked before it's added, and the summary explains any that were skipped."
-}
