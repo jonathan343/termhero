@@ -43,6 +43,10 @@ class Canvas:
     def set(self, x: int, y: int, ch: str, fg: Color = None, bg: Color | bool = False, bold: bool = False) -> None:
         """bg=False keeps the existing background."""
         if 0 <= x < self.w and 0 <= y < self.h:
+            # Song titles etc. come from downloaded files: never pass C0/C1 control
+            # characters (ESC, BEL, CSI...) through to the terminal.
+            if ch < " " or "\x7f" <= ch < "\xa0":
+                ch = "?"
             self.ch[y][x] = ch
             self.fg[y][x] = fg
             if bg is not False:
