@@ -454,6 +454,7 @@ def test_picker_shows_all_instruments_and_open_note_hint(width, height):
         entry=SongEntry(None, "folder", "Track"),
         tracks={key: len(track) for key, track in notes.items()},
         chart=SimpleNamespace(tracks=notes),
+        length=lambda instrument, difficulty: 174.9,
     )
     c = Canvas(width, height)
     g.menu = lambda draw, on_key: draw(c)
@@ -462,7 +463,7 @@ def test_picker_shows_all_instruments_and_open_note_hint(width, height):
     for label, *_ in INSTRUMENTS.values():
         assert any(row.strip().startswith(label) and row.split()[-4:] == ["1", "─", "─", "─"] for row in rows)
     assert any("1 open note on Space" in row for row in rows)
-    assert any("1 note   ·" in row for row in rows)
+    assert any("1 note   ·   2:54" in row for row in rows)
     assert any("Enter play" in row and "Esc back" in row for row in rows)
 
 

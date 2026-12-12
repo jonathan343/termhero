@@ -15,7 +15,7 @@ from .formats.chartfile import parse_chart
 from .formats.ini import ini_float, parse_ini
 from .formats.midifile import parse_midi
 from .formats.sng import SngPackage
-from .mixdown import mix, open_stem
+from .mixdown import Stem, mix, open_stem
 
 AUDIO_EXTS = (".opus", ".ogg", ".mp3", ".wav", ".flac")
 MAX_TEXT_FILE = 1 << 20  # song.ini
@@ -215,14 +215,22 @@ class PreparedSong:
     entry: SongEntry
     source: Source
     chart: ParsedChart
+    stems: list[Stem]  # headers only: audio is decoded in load()
 
     @property
     def tracks(self) -> dict[tuple[str, str], int]:
         return {k: len(v) for k, v in self.chart.tracks.items()}
 
+    def length(self, instrument: str, difficulty: str) -> float:
+        """Seconds the song plays for on this track: what the play screen shows as its length."""
+        notes = self.chart.tracks[(instrument, difficulty)]
+        last = max((n.time + n.dur for n in notes), default=0.0) + self.chart.offset
+        audio = max(s.frames / s.rate for s in self.stems)
+        return max(audio, last + 1.0)  # as Song.duration
+
 
 def prepare(entry: SongEntry) -> PreparedSong:
-    """Open the source and parse its chart (fast); audio is decoded later in load()."""
+    """Open the source, parse its chart and read the audio headers (fast); audio is decoded in load()."""
     source = entry.source()
     name = find_chart_file(source.files)
     if name is None:
@@ -241,7 +249,12 @@ def prepare(entry: SongEntry) -> PreparedSong:
     chart.offset = max(-MAX_OFFSET, min(MAX_OFFSET, chart.offset))
     if not chart.tracks:
         raise ValueError("chart has no 5-fret guitar, bass, rhythm or keys parts")
-    return PreparedSong(entry, source, chart)
+    stems = find_stems(source, chart.metadata)
+    if not stems:
+        raise ValueError("no audio files found (song.ogg, guitar.opus, ...)")
+    # Each stem is re-read when decoded, so only one file's contents is in memory at a time.
+    opened = [open_stem(stem, lambda f=fname: source.read(f)) for stem, fname in stems.items()]
+    return PreparedSong(entry, source, chart, opened)
 
 
 def find_stems(source: Source, chart_meta: dict[str, str]) -> dict[str, str]:
@@ -269,14 +282,10 @@ def load(
     difficulty: str,
     progress: Callable[[str], None] = lambda msg: None,
 ) -> Song:
-    entry, source, chart = prepared.entry, prepared.source, prepared.chart
-    stems = find_stems(source, chart.metadata)
-    if not stems:
-        raise ValueError("no audio files found (song.ogg, guitar.opus, ...)")
-    lead_name = next((s for s in INSTRUMENTS[instrument][3] if s in stems), None)
-    # Each stem is re-read when decoded, so only one file's contents is in memory at a time.
-    opened = [open_stem(stem, lambda f=fname: source.read(f)) for stem, fname in stems.items()]
-    backing, lead, rate = mix(opened, lead_name, progress)
+    entry, chart = prepared.entry, prepared.chart
+    names = {s.name for s in prepared.stems}
+    lead_name = next((s for s in INSTRUMENTS[instrument][3] if s in names), None)
+    backing, lead, rate = mix(prepared.stems, lead_name, progress)
 
     # Fresh copies so loading the same PreparedSong twice never applies the offset twice.
     notes = [Note(n.time + chart.offset, n.lane, n.dur) for n in chart.tracks[(instrument, difficulty)]]

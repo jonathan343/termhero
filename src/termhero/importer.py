@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
 from .chart import DIFFICULTIES, INSTRUMENTS
-from .library import MAX_AUDIO_FILE, PreparedSong, SongEntry, find_stems, prepare, scan, songs_home
+from .library import MAX_AUDIO_FILE, PreparedSong, SongEntry, prepare, scan, songs_home
 from .render import printable
 
 MAX_ARCHIVE_FILES = 10_000
@@ -190,9 +190,7 @@ def _extract_zip(path: Path, into: Path) -> None:
 def _add_one(entry: SongEntry, staging: Path, dest: Path, replace: bool, report: Report) -> None:
     label = entry.name
     try:
-        prepared = prepare(entry)
-        if not find_stems(prepared.source, prepared.chart.metadata):
-            raise ValueError("no audio files found")
+        prepared = prepare(entry)  # also reads every audio file's header
     except (OSError, ValueError) as e:
         reason = str(e)
         if "no 5-fret" in reason:

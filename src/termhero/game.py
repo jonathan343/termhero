@@ -620,7 +620,7 @@ class Game:
             if choice in notes:
                 track = notes[choice]
                 opens = sum(1 for n in track if n.lane == OPEN_LANE)
-                length = track[-1].time if track else 0
+                length = prepared.length(*choice)
                 self._center(c, yy, f"{len(track)} note{'s' * (len(track) != 1)}   ·   {mmss(length)}", TEXT)
                 if opens:
                     self._center(c, yy + 1, f"{opens} open note{'s' * (opens != 1)} on Space", LILAC)
