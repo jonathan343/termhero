@@ -7,6 +7,7 @@ import pytest
 
 from termhero.chart import HIT, MISSED, OPEN_LANE, Note, Song
 from termhero.game import Game, Stats
+from termhero.render import Canvas
 from termhero.term import PRESS, RELEASE, KeyEvent
 
 
@@ -410,3 +411,34 @@ def test_exact_150ms_sustains_survive_float_subtraction(monkeypatch):
     g.player = None
     g.play(g.song)
     assert all(n.dur > 0 for n in g.song.notes[:-1])
+
+
+def draw_80x24(g):
+    # The per-song state play() sets up, which make_game skips.
+    g.duration = g.song.duration
+    g.note_times = [n.time for n in g.song.notes]
+    g.max_dur = 0.0
+    g.beat_times = []
+    g.judgment = None
+    c = Canvas(80, 24)
+    g.draw_play(c, 0.5)
+    return ["".join(row).rstrip() for row in c.ch]
+
+
+def test_hud_fits_an_80x24_terminal():
+    g = make_game([Note(1.0, 0)])
+    g.user_offset = -1.0  # the widest offset
+    g.player = SimpleNamespace(
+        **vars(FakePlayer), backend="Core Audio", sr=44100, period_ms=10.0, latency=0.03, jitter_ms=0.03
+    )
+    rows = draw_80x24(g)
+    assert any(r.endswith("audio   Core Audio, 44.1 kHz, 10 ms") for r in rows)
+    assert any(r.endswith("offset  -1000 ms  [-][=] adjust [c] auto") for r in rows)
+
+
+def test_hud_marks_values_cut_off_at_the_edge():
+    g = make_game([Note(1.0, 0)])
+    g.player = None
+    g.song.title = "A Song With A Title Far Too Long For The HUD"
+    rows = draw_80x24(g)
+    assert any("song    A Song With A Title" in r and r.endswith("…") and len(r) == 79 for r in rows)

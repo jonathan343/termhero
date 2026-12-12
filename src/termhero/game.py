@@ -816,7 +816,8 @@ class Game:
         def line(label: str, value: str = "", col: Color = TEXT) -> None:
             nonlocal y
             c.text(x, y, f"{label:<8}", DIM)
-            c.text(x + 8, y, value[: max(0, c.w - x - 9)], col)
+            room = max(0, c.w - x - 9)
+            c.text(x + 8, y, value if len(value) <= room else value[: room - 1] + "…", col)
             y += 1
 
         def header(title: str) -> None:
@@ -876,7 +877,7 @@ class Game:
             (120, 240, 140) if self.kitty else (240, 200, 100),
         )
         if p:
-            line("audio", f"{p.backend}, {p.sr / 1000:g} kHz, {p.period_ms:.0f} ms periods")
+            line("audio", f"{p.backend}, {p.sr / 1000:g} kHz, {p.period_ms:.0f} ms")
             line("clock", f"latency≈{p.latency * 1000:.0f} ms  jitter {p.jitter_ms:.2f} ms")
         line("fps", f"{self.fps:.0f}" + ("   AUTOPLAY" if self.autoplay else ""))
         c.text(x, c.h - 1, "[q] end song   [ctrl+c] quit", DIM)

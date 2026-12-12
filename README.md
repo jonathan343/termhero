@@ -9,32 +9,9 @@ A guitar rhythm game for your terminal. Notes scroll down a five-lane highway
 and you play them on your keyboard, in time with the music. It comes with three
 songs and plays your Clone Hero songs too.
 
-```text
-                                       song    War of Freedom
- │      │      │  ██  │      │      │          Sectoid
- │      │  ▂▂  │ ████ │      │      │  track   Guitar · Expert
- │      │  ██  │      │      │      │  time    0:23 / 2:54
- │──────│──██──│──────│──────│──────│  score   33,339
- │      │ ▂▂▂▂ │      │      │      │  streak  69 (best 69)  x4
- │      │ ▂▂▂▂ │      │      │      │  notes   69/916  acc 100.0%
- │      │  ██  │      │      │      │  judged  P69 G0 O0 X0 ghost 0
- │      │  ██  │      │      │      │
- │──────│─▅▅▅▅─│──────│──────│──────│  timing
- │  ▆▆  │ ▅▅▅▅ │      │      │      │  last    PERFECT +7 ms late
- │  ██  │      │      │      │      │  error   mean +7.6 sd 5.0 ms n=30
- │  ██  │      │      │      │      │  early ············▇█▅·········· late
- │  ██  │      │      │      │      │  offset  +0 ms  [-][=] adjust [c] auto
- │──██──│──────│──────│──────│──────│  speed   1.6 s on screen  [↑][↓]
- │  ██  │      │      │      │      │
- │  ██  │      │      │      │      │
- │  ██  │      │      │      │      │
- │  ██  │      │      │      │      │
- │▔▔██▔▔│▔▔▔▔▔▔│▔▔▔▔▔▔│▔▔▔▔▔▔│▔▔▔▔▔▔│
-    A      S      D      F      G
-             PERFECT +7ms
-            streak 69  x4
- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  [q] end song   [ctrl+c] quit
-```
+<p align="center">
+  <img src="https://raw.githubusercontent.com/jonathan343/termhero/main/docs/demo.gif" alt="termhero playing War of Freedom on Expert: colored notes scroll down a five-lane highway next to the score, streak and timing HUD" width="862">
+</p>
 
 > [!NOTE]
 > termhero is an independent, community-made game. It isn't affiliated with or

@@ -37,6 +37,18 @@ The tests generate their own songs (`.chart`, `.mid` and `.sng`, with Opus, Ogg
 and WAV audio) from the built-in demo, so they need no downloads or audio
 device.
 
+## Demo GIF
+
+`docs/demo.gif`, the GIF at the top of the README, is recorded with
+[VHS](https://github.com/charmbracelet/vhs) from `docs/demo.tape`. Re-record it
+after visible changes to the song list or the play screen:
+
+```sh
+vhs docs/demo.tape
+```
+
+The song plays through your speakers while it records.
+
 ## Changelog
 
 termhero uses [jmeslog](https://github.com/jamesls/jmeslog) to collect changelog

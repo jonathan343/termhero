@@ -1,0 +1,5 @@
+{
+  "type": "bugfix",
+  "category": "hud",
+  "description": "Fit the HUD's audio line in an 80-column terminal, and end any HUD value that doesn't fit with an ellipsis."
+}
