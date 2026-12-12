@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.4.0
+
+### Enhancements
+* Calm the play screen: the HUD now shows the score, accuracy, streak and an early/late marker. Offset and speed appear briefly when you change them, and pressing I during a song shows timing, input and audio details. The song list drops its settings line and only warns about tap-only input when it applies.
+
+### Bug fixes
+* Show the song's full length in the track picker, matching the play screen. It used to stop at the last note, leaving out any outro. Songs with missing or unreadable audio now report it as soon as they're picked.
+
 ## v0.3.0
 
 ### Features

@@ -1,5 +1,0 @@
-{
-  "type": "bugfix",
-  "category": "ui",
-  "description": "Show the song's full length in the track picker, matching the play screen. It used to stop at the last note, leaving out any outro. Songs with missing or unreadable audio now report it as soon as they're picked."
-}
