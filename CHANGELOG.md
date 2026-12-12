@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.5.1
+
+### Enhancements
+* When no sound device can be opened, such as on a cloud VM or over a remote session, say so and suggest --null-audio, which plays silently. It used to show miniaudio's "failed to init device".
+
 ## v0.5.0
 
 ### Features

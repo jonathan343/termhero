@@ -1,6 +1,6 @@
 [project]
 name = "termhero"
-version = "0.5.0"
+version = "0.5.1"
 description = "A guitar rhythm game for your terminal, with support for Clone Hero songs."
 readme = "README.md"
 authors = [
