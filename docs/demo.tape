@@ -9,7 +9,9 @@
 Output docs/demo.gif
 
 Set Shell zsh
-Set Theme "Catppuccin Mocha"
+# Catppuccin Mocha, with the background set to the game's own plum so the window
+# border blends in.
+Set Theme { "name": "termhero", "background": "#100D18", "foreground": "#CDD6F4", "selection": "#585B70", "cursor": "#F5E0DC", "black": "#45475A", "red": "#F38BA8", "green": "#A6E3A1", "yellow": "#F9E2AF", "blue": "#89B4FA", "purple": "#F5C2E7", "cyan": "#94E2D5", "white": "#BAC2DE", "brightBlack": "#585B70", "brightRed": "#F38BA8", "brightGreen": "#A6E3A1", "brightYellow": "#F9E2AF", "brightBlue": "#89B4FA", "brightPurple": "#F5C2E7", "brightCyan": "#94E2D5", "brightWhite": "#A6ADC8" }
 Set FontSize 16
 Set Columns 80
 Set Rows 24
