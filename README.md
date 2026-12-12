@@ -163,12 +163,14 @@ to `~/.termhero/settings.json` (or `$TERMHERO_HOME/settings.json`).
 | `--speed SECONDS` | how long a note is on screen; lower is faster (saved) |
 | `--no-kitty` | use tap-only input even if the terminal reports key releases |
 | `--autoplay` | play every note automatically |
+| `--null-audio` | play silently, for machines without a sound device |
 | `--version` | print the version |
 
 ## Troubleshooting
 
 - **No sound**: termhero plays through your system's default output device.
-  Check that it's the one you expect.
+  Check that it's the one you expect. On a machine with no sound device, such
+  as a cloud VM, `termhero --null-audio` plays silently.
 - **Notes feel early or late**: see [Calibrating](#calibrating).
 - **Held notes end early or never register**: run `termhero keytest` and check
   that releases show up. If they don't, your terminal doesn't support the kitty

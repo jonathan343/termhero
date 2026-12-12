@@ -51,7 +51,7 @@ def main() -> None:
     parser.add_argument("--speed", type=float, help="seconds a gem is on screen, lower = faster (saved)")
     parser.add_argument("--no-kitty", action="store_true", help="force tap-only input, without key releases")
     parser.add_argument("--autoplay", action="store_true", help="hit every note automatically (debug)")
-    parser.add_argument("--null-audio", action="store_true", help="silent null audio backend (debug)")
+    parser.add_argument("--null-audio", action="store_true", help="play silently, for machines without a sound device")
     parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     args = parser.parse_args(argv)
     _require_tty()

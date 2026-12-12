@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .audio import Player
+from .audio import NoAudioDevice, Player
 from .chart import DIFFICULTIES, HIT, INSTRUMENTS, MISSED, OPEN_LANE, PENDING, Note, Song, generate_star_phrases
 from .library import PreparedSong, SongEntry, load, prepare, scan, songs_home
 from .render import LEFT, LOWER, Canvas, Color, Presenter, printable
@@ -728,7 +728,11 @@ class Game:
                 except Exception:
                     pass
                 self.player = None
-            self.message = (f"could not start audio: {e}", ERROR, time.perf_counter())
+            if isinstance(e, NoAudioDevice):  # miniaudio only says "failed to init device"
+                text = "Couldn't open a sound device. Try termhero --null-audio to play silently"
+            else:
+                text = f"could not start audio: {e}"
+            self.message = (text, ERROR, time.perf_counter())
             return "error"
         frame = 1 / 60
         next_frame = time.perf_counter()
