@@ -67,6 +67,11 @@ class SongClock:
     def started(self) -> bool:
         return self._offset is not None
 
+    def resync(self) -> None:
+        """Forget the wall-clock mapping (after a pause): the next callback sets a new one."""
+        self._samples.clear()
+        self._last_t = None
+
     def song_time(self, t: float) -> float:
         if self._offset is None:
             return -1e9
@@ -93,6 +98,9 @@ class Player:
         self.pos = -int(lead_in * sample_rate)  # frames handed to the device so far
         self.lead_target = 1.0
         self._lead_gain = 1.0
+        # Paused: the device gets silence and neither the song nor the clock moves. With no
+        # callbacks the clock freezes where the stream stopped, and picks up there on resume.
+        self.paused = False
 
         backends = [miniaudio.Backend.NULL] if null_backend else None
         try:
@@ -117,6 +125,9 @@ class Player:
     def _generator(self):
         frames = yield b""
         while True:
+            if self.paused:
+                frames = yield bytes(frames * 2 * 4)  # float32 stereo silence
+                continue
             t = time.perf_counter()
             start = self.pos
             out = np.zeros((frames, 2), np.float32)
@@ -145,6 +156,13 @@ class Player:
             self.device.start(gen)
         except miniaudio.MiniaudioError as e:
             raise NoAudioDevice(str(e)) from e
+
+    def pause(self) -> None:
+        self.paused = True
+
+    def resume(self) -> None:
+        self.clock.resync()  # the song stood still while the wall clock ran on
+        self.paused = False
 
     def close(self) -> None:
         try:

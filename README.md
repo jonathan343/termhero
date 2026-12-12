@@ -78,11 +78,20 @@ notes as they cross the line at the bottom of the highway.
 | `i` during a song | show or hide timing, input and audio details |
 | `/` | search the song list |
 | `a` on the song list | add songs (or drop a file onto the terminal) |
-| `q` | end the song, go back, or quit |
+| `Esc`, `p` or `q` during a song | pause |
+| `q` | go back, or quit (and end the song from the pause menu) |
 
 Hit a note within 35 ms of the beat for a PERFECT, 70 ms for a GREAT and
 100 ms for an OK. Every ten notes in a row raise your score multiplier, up to
 ×4. Holding a sustain to its end scores extra, and a miss resets your streak.
+
+### Pausing
+
+Press `Esc` during a song to pause it. `Esc` again (or `Enter`) resumes after a
+count-in of three beats, with the notes frozen in view so you can see what's
+coming. `r` restarts the song and `q` ends it. You can change the offset and
+note speed while paused. If you were holding a sustain, hold its fret again
+before the count-in ends to keep it.
 
 ### Star power
 
@@ -107,9 +116,9 @@ The track picker shows your best accuracy on every difficulty, and the best
 score and streak for
 the track you select.
 
-Only finished songs count: a song ended early with `q` and autoplay runs aren't
-saved. Bests belong to the chart itself, so they survive moving or renaming
-your library, and an edited chart starts fresh.
+Only finished songs count: a song ended early from the pause menu and autoplay
+runs aren't saved. Bests belong to the chart itself, so they survive moving or
+renaming your library, and an edited chart starts fresh.
 
 ### Calibrating
 
