@@ -5,8 +5,8 @@ are all welcome.
 
 ## Development setup
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and macOS
-or Linux.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/) on macOS,
+Linux or Windows.
 
 ```sh
 git clone https://github.com/jonathan343/termhero.git

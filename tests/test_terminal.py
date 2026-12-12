@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import os
 import signal
-import termios
+import sys
 import threading
 import time
 
 import pytest
 
-from termhero import term
+if sys.platform == "win32":
+    pytest.skip("pseudo-terminals are POSIX only", allow_module_level=True)
+
+import termios  # noqa: E402
+
+from termhero import term  # noqa: E402
 
 
 @pytest.fixture

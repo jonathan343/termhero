@@ -16,7 +16,8 @@ import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from .chart import DIFFICULTIES, INSTRUMENTS
 from .library import MAX_AUDIO_FILE, PreparedSong, SongEntry, prepare, scan, songs_home
@@ -53,7 +54,10 @@ def paths_from_text(text: str) -> list[Path]:
             paths.append(whole)
             continue
         try:
-            words = shlex.split(line)
+            if os.name == "nt":  # backslashes separate folders: only quotes group words
+                words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] == '"' else w for w in shlex.split(line, posix=False)]
+            else:
+                words = shlex.split(line)
         except ValueError:  # an unmatched quote
             words = [line]
         paths.extend(_as_path(w) for w in words)
@@ -62,7 +66,7 @@ def paths_from_text(text: str) -> list[Path]:
 
 def _as_path(s: str) -> Path:
     if s.startswith("file://"):
-        s = unquote(urlsplit(s).path)
+        s = url2pathname(urlsplit(s).path)  # file:///C:/Songs/a.zip is C:\Songs\a.zip on Windows
     return Path(s).expanduser()
 
 

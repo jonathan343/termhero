@@ -222,7 +222,8 @@ class Game:
         self.lookahead = self.settings.speed
         self.autoplay = autoplay
         self.null_audio = null_audio
-        self.kitty = term.kitty
+        self.kitty = term.kitty  # key releases are reported: kitty protocol, or the Windows console
+        self.input_name = getattr(term, "input_name", "Kitty" if term.kitty else "Legacy")
         self.stats = Stats()
         self.player: Player | None = None
         self.fps = 0.0
@@ -1302,14 +1303,14 @@ class Game:
         pair(y + 3, self.speed_label, "↑ ↓", TEXT)
         y = c.h - 5
         section(c, x, y, w, "SYSTEM", f"{self.fps:.0f} FPS", DIM)
-        pair(y + 1, "Input", "Kitty · press + release" if self.kitty else "Legacy · tap-only")
+        pair(y + 1, "Input", f"{self.input_name} · {'press + release' if self.kitty else 'tap-only'}")
         if p:
             pair(y + 2, "Audio", f"{p.backend} · {p.sr / 1000:g} kHz · {p.period_ms:.0f} ms")
             pair(y + 3, "Clock", f"≈{p.latency * 1000:.0f} ms latency  {p.jitter_ms:.2f} ms jitter")
 
     def draw_compact_details(self, c: Canvas) -> None:
         p, s = self.player, self.stats
-        mode = "Kitty" if self.kitty else "Legacy"
+        mode = self.input_name
         if p:
             self._center(c, 0, f"{p.backend}  {p.sr / 1000:g} kHz  {p.period_ms:.0f} ms   {self.fps:.0f} FPS", DIM)
             self._center(c, c.h - 3, f"{mode}  ≈{p.latency * 1000:.0f} ms latency  {p.jitter_ms:.2f} ms jitter", DIM)

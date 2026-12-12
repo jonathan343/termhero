@@ -5,6 +5,7 @@ there is no way to know when a key is released. Terminals that implement the
 kitty keyboard protocol (kitty, Ghostty, WezTerm, iTerm2, Alacritty, foot, ...)
 can report press / repeat / release as distinct events, which we need for
 sustains and fret+strum. We probe for support and fall back to tap-only input.
+On Windows the console reports releases itself: see wincon.py.
 """
 
 from __future__ import annotations
@@ -15,12 +16,15 @@ import os
 import select
 import signal
 import sys
-import termios
 import time
-import tty
 from dataclasses import dataclass
 
 from .render import printable
+
+WINDOWS = sys.platform == "win32"
+if not WINDOWS:
+    import termios
+    import tty
 
 PRESS, REPEAT, RELEASE = "press", "repeat", "release"
 
@@ -194,7 +198,8 @@ class Terminal:
     is complete, so the terminal is never left half set up or half restored.
     """
 
-    _EXIT_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+    # Windows has no SIGHUP; Ctrl+Break raises SIGBREAK there.
+    _EXIT_SIGNALS = tuple(getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, name))
 
     def __init__(self, alt_screen: bool = True, use_kitty: bool = True, fd: int | None = None) -> None:
         self.fd = sys.stdin.fileno() if fd is None else fd
@@ -208,26 +213,50 @@ class Terminal:
         self._defer = False  # the signal handler records instead of raising
         self._deferred_signal: int | None = None
         self.restore_error: str | None = None
-        self.input = Input(self.fd)
+        if WINDOWS:
+            from . import wincon
+
+            self.input = wincon.WinInput(self.fd, releases=use_kitty)
+        else:
+            self.input = Input(self.fd)
+
+    @property
+    def input_name(self) -> str:
+        """How keys are read, for the details panel and keytest."""
+        if WINDOWS:
+            return "Windows" if self.kitty else "Legacy"
+        return "Kitty" if self.kitty else "Legacy"
 
     def __enter__(self) -> Terminal:
-        self._saved = termios.tcgetattr(self.fd)
+        if WINDOWS:
+            from . import wincon
+
+            self._saved = wincon.Console(self.fd, sys.stdout.fileno())
+        else:
+            self._saved = termios.tcgetattr(self.fd)
         self._deferred_signal = None
         self._defer = True  # a signal during setup is handled once setup is complete
         try:
             self._install_signal_handlers()
-            tty.setraw(self.fd)
+            if WINDOWS:
+                self._saved.set_raw()
+            else:
+                tty.setraw(self.fd)
             # Flags are set only after each write, so restoring never undoes something that
             # wasn't done (an unmatched pop or ?1049l would disturb the caller's terminal).
             if self.alt_screen:
                 _write("\x1b[?1049h\x1b[?25l\x1b[2J")
                 self._alt_active = True
-            # The kitty flag stack is per-screen, so probe/push after switching screens.
-            if self.input.probe_kitty() and self.use_kitty:
-                _write(f"\x1b[>{KITTY_FLAGS}u")
-                self.kitty = True
-            _write("\x1b[?2004h")  # bracketed paste
-            self._paste_active = True
+            if WINDOWS:
+                # Key records carry releases already, and pastes arrive as keystrokes (see wincon).
+                self.kitty = self.use_kitty
+            else:
+                # The kitty flag stack is per-screen, so probe/push after switching screens.
+                if self.input.probe_kitty() and self.use_kitty:
+                    _write(f"\x1b[>{KITTY_FLAGS}u")
+                    self.kitty = True
+                _write("\x1b[?2004h")  # bracketed paste
+                self._paste_active = True
             self._defer = False
             if self._deferred_signal is not None:  # no call in between: the handler can't run here
                 raise _exit_for(self._deferred_signal)
@@ -259,7 +288,8 @@ class Terminal:
                     _write_quietly("\x1b[?2004l")
                 if self.kitty:
                     self.kitty = False
-                    _write_quietly("\x1b[<u")
+                    if not WINDOWS:
+                        _write_quietly("\x1b[<u")
                 if self._alt_active:
                     self._alt_active = False
                     _write_quietly("\x1b[0m\x1b[?25h\x1b[?1049l")
@@ -282,6 +312,13 @@ class Terminal:
 
     def _restore_mode(self) -> None:
         if self._saved is None:
+            return
+        if WINDOWS:
+            try:
+                self._saved.restore()
+                self.restore_error = None
+            except OSError as e:
+                self.restore_error = f"couldn't restore console settings ({e}); open a new window if input looks wrong"
             return
         for _ in range(5):
             try:
@@ -319,11 +356,8 @@ class Terminal:
             raise _exit_for(signum)
 
         # Only take over signals still at Python's defaults: don't override a host app's handler.
-        defaults = {
-            signal.SIGTERM: signal.SIG_DFL,
-            signal.SIGHUP: signal.SIG_DFL,
-            signal.SIGINT: signal.default_int_handler,
-        }
+        defaults = {sig: signal.SIG_DFL for sig in self._EXIT_SIGNALS}
+        defaults[signal.SIGINT] = signal.default_int_handler
         for sig, default in defaults.items():
             try:
                 if signal.getsignal(sig) == default:
@@ -348,12 +382,18 @@ class Terminal:
 def keytest(use_kitty: bool = True) -> None:
     """Print raw key events so you can see what your terminal reports."""
     with Terminal(alt_screen=False, use_kitty=use_kitty) as term:
-        supported = term.input.kitty_flags is not None
-        mode = "kitty protocol: press/repeat/release" if term.kitty else "legacy: presses only"
-        out = [
-            f"terminal: {os.environ.get('TERM_PROGRAM', '?')}  TERM={os.environ.get('TERM', '?')}",
-            f"kitty keyboard protocol supported: {'yes' if supported else 'no'}",
-            f"input mode: {mode}",
+        if WINDOWS:
+            terminal = "Windows Terminal" if os.environ.get("WT_SESSION") else "Windows console"
+            out = [f"terminal: {terminal}"]
+        else:
+            supported = term.input.kitty_flags is not None
+            out = [
+                f"terminal: {os.environ.get('TERM_PROGRAM', '?')}  TERM={os.environ.get('TERM', '?')}",
+                f"kitty keyboard protocol supported: {'yes' if supported else 'no'}",
+            ]
+        mode = "press/repeat/release" if term.kitty else "presses only"
+        out += [
+            f"input mode: {term.input_name.lower()}: {mode}",
             "Press keys (try holding A, and pressing A+S together). Press q or Ctrl+C to exit.",
             "",
         ]
