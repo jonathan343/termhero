@@ -1,4 +1,4 @@
-# term-hero (prototype)
+# termhero (prototype)
 
 A terminal rhythm game spike. It exists to test the risky parts before building the real thing:
 
