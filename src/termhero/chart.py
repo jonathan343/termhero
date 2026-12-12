@@ -32,12 +32,14 @@ class Note:
     err: float = 0.0  # press time - note time, seconds (positive = late)
     holding: bool = False  # sustain currently being held
     sustain_end_state: str = ""  # "", "done", "dropped"
+    scored_to: float = 0.0  # song time up to which this sustain has been scored
 
     def reset(self) -> None:
         self.state = PENDING
         self.err = 0.0
         self.holding = False
         self.sustain_end_state = ""
+        self.scored_to = 0.0
 
 
 MAX_RESOLUTION = 1 << 16  # ticks per quarter note; real charts use 192 or 480

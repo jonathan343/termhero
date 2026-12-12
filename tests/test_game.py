@@ -33,7 +33,6 @@ def make_game(notes, kitty=True):
     g.last_press = [-1.0] * 6
     g.last_hit = [-1.0] * 6
     g.judgment = None
-    g.prev_now = -1e9
     g.player = FakePlayer()
     return g
 
@@ -123,3 +122,73 @@ def test_persist_reports_save_errors():
     g.set_offset(0.01)
     g.persist()
     assert "read-only" in g.message[0]
+
+
+def test_older_miss_is_processed_before_a_later_hit():
+    # Nine-note streak, then an unplayed note at 1.000 and a hit on another lane at 1.105.
+    notes = [Note(0.1 * i, 0) for i in range(9)] + [Note(1.0, 1), Note(1.1, 2)]
+    g = make_game(notes)
+    for i in range(9):
+        press(g, "a", 0.1 * i)
+    g.update(1.099)  # the frame before the miss window closes
+    press(g, "d", 1.105)
+    assert notes[9].state == MISSED
+    assert g.stats.streak == 1  # the miss reset the streak first, then the hit counted
+    assert g.player.lead_target == 1.0  # and the hit restored the lead
+    assert g.stats.score == 9 * 100 + 100  # the hit scored at x1, not x2
+
+
+def test_release_inside_grace_window_gets_the_completion_bonus():
+    def run(release_at, update_first):
+        g = make_game([Note(1.0, 0, dur=1.0)])
+        press(g, "a", 1.0)
+        if update_first:
+            g.update(2.01)
+        release(g, "a", release_at)
+        g.update(2.05)
+        return g.stats
+
+    early, late = run(2.001 - 0.05, False), run(2.001, True)
+    assert early.sustains_done == late.sustains_done == 1
+    assert early.score == pytest.approx(late.score, abs=40 * 0.06)  # bonus in both; only held time differs
+
+
+def test_sustain_scores_only_time_actually_held():
+    g = make_game([Note(1.0, 0, dur=2.0)])
+    g.update(0.2)  # long gap before the press, e.g. a rendering stall
+    press(g, "a", 1.0)
+    g.update(1.001)
+    assert g.stats.score == pytest.approx(100 + 40 * 0.001)
+    g.update(3.5)  # past the end: the final stretch is scored, plus the bonus
+    assert g.stats.score == pytest.approx(100 + 40 * 2.0 + 50)
+
+
+def test_modifier_change_mid_hold_still_releases_the_fret():
+    g = make_game([Note(1.0, 0, dur=2.0)])
+    press(g, "a", 1.0)
+    release(g, "ctrl+a", 1.5)  # Ctrl went down while A was held
+    assert 0 not in g.held
+    assert g.song.notes[0].sustain_end_state == "dropped"
+
+
+def test_audio_start_failure_returns_to_song_list(monkeypatch):
+    import termhero.game as game_module
+
+    closed = []
+
+    class BrokenPlayer:
+        def __init__(self, *a, **k):
+            self.user_offset = 0.0
+
+        def start(self):
+            raise RuntimeError("no output device")
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(game_module, "Player", BrokenPlayer)
+    g = make_game([Note(1.0, 0)])
+    g.player = None
+    assert g.play(g.song) == "error"
+    assert closed == [True] and g.player is None
+    assert "no output device" in g.message[0]

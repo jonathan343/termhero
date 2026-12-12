@@ -130,7 +130,8 @@ class Game:
                 if song is None:
                     continue
                 while True:
-                    self.play(song)
+                    if self.play(song) == "error":
+                        break  # back to the song list, which shows the error
                     self.persist()  # after every song, so a crash later loses nothing
                     if self.menu(self.draw_results, self.results_key) == "back":
                         break
@@ -385,6 +386,7 @@ class Game:
 
     def play(self, song: Song) -> str:
         self.song = song
+        self.duration = song.duration  # constant per song; computed once, not every frame
         notes = song.notes
         for n in notes:
             n.reset()
@@ -400,12 +402,21 @@ class Game:
         self.last_press = [-1.0] * 6  # perf_counter of last press, for legacy debounce + flash
         self.last_hit = [-1.0] * 6
         self.judgment: tuple[str, Color, float, float] | None = None  # text, color, err, perf time
-        self.prev_now = -1e9
         self.frame_now = -1e9
 
-        self.player = Player(song.backing, song.lead, song.sample_rate, null_backend=self.null_audio)
-        self.player.user_offset = self.user_offset
-        self.player.start()
+        try:
+            self.player = Player(song.backing, song.lead, song.sample_rate, null_backend=self.null_audio)
+            self.player.user_offset = self.user_offset
+            self.player.start()
+        except Exception as e:  # no output device, device unplugged, ...
+            if self.player is not None:
+                try:
+                    self.player.close()
+                except Exception:
+                    pass
+                self.player = None
+            self.message = (f"could not start audio: {e}", ERROR, time.perf_counter())
+            return "error"
         frame = 1 / 60
         next_frame = time.perf_counter()
         last_frame = next_frame
@@ -422,7 +433,7 @@ class Game:
                 now = self.frame_now = max(self.player.song_time(t), self.frame_now)
                 if self.player.started:
                     self.update(now)
-                    if now > song.duration + 0.5:
+                    if now > self.duration + 0.5:
                         return "done"
                 w, h = self.term.size
                 c = Canvas(w, h)
@@ -447,8 +458,10 @@ class Game:
             raise Quit
         if ev.kind == PRESS and key in ("q", "escape"):
             return "quit"
-        if key in LANE_KEYS:
-            lane = LANE_KEYS.index(key)
+        # Modifiers don't matter for frets: pressing Ctrl mid-hold must not lose the release.
+        base = key.split("+")[-1] if "+" in key else key
+        if base in LANE_KEYS:
+            lane = LANE_KEYS.index(base)
             if ev.kind == PRESS:
                 if not self.kitty and ev.t - self.last_press[lane] < 0.06:
                     self.last_press[lane] = ev.t  # legacy auto-repeat: ignore
@@ -456,7 +469,9 @@ class Game:
                 self.last_press[lane] = ev.t
                 self.held.add(lane)
                 if self.player.started and not self.autoplay:
-                    self.judge(lane, self.player.song_time(ev.t))
+                    t = self.player.song_time(ev.t)
+                    self.expire(t)  # notes missed before this press count first
+                    self.judge(lane, t)
             elif ev.kind == RELEASE:
                 self.held.discard(lane)
                 if not self.autoplay:
@@ -506,6 +521,7 @@ class Game:
         if n.dur > 0:
             # Without release events we can't know if the key is held: auto-complete.
             n.holding = True
+            n.scored_to = n.time + max(0.0, err)  # score only time actually held after the note
             self.sustains.append(n)
 
     def miss(self, n: Note) -> None:
@@ -519,16 +535,38 @@ class Game:
     def release(self, lane: int, t: float) -> None:
         for n in self.sustains:
             if n.lane == lane and n.holding:
-                n.holding = False
+                self.score_sustain(n, t)
                 if t < n.time + n.dur - SUSTAIN_GRACE:
+                    n.holding = False
                     n.sustain_end_state = "dropped"
                     self.stats.sustains_dropped += 1
                     self.stats.streak = 0
                     assert self.player is not None
                     self.player.lead_target = 0.0
                 else:
-                    n.sustain_end_state = "done"
-                    self.stats.sustains_done += 1
+                    self.complete_sustain(n)
+
+    def score_sustain(self, n: Note, upto: float) -> None:
+        upto = min(upto, n.time + n.dur)
+        if upto > n.scored_to:
+            self.stats.score += 40 * self.stats.multiplier * (upto - n.scored_to)
+            n.scored_to = upto
+
+    def complete_sustain(self, n: Note) -> None:
+        n.holding = False
+        n.sustain_end_state = "done"
+        self.stats.sustains_done += 1
+        self.stats.score += 50 * self.stats.multiplier
+
+    def expire(self, now: float) -> None:
+        """Mark every pending note whose hit window has closed by `now` as missed."""
+        notes = self.song.notes
+        i = self.first_pending
+        while i < len(notes) and notes[i].time < now - OK:
+            if notes[i].state == PENDING:
+                self.miss(notes[i])
+            i += 1
+        self.first_pending = i
 
     def update(self, now: float) -> None:
         notes = self.song.notes
@@ -540,28 +578,16 @@ class Game:
                 if n.state == PENDING:
                     self.hit(n, now - n.time)
                     self.last_press[n.lane] = time.perf_counter()
-        i = self.first_pending
-        while i < len(notes) and notes[i].time < now - OK:
-            if notes[i].state == PENDING:
-                self.miss(notes[i])
-            i += 1
-        self.first_pending = i
-
-        dt = max(0.0, now - self.prev_now) if self.prev_now > -1e8 else 0.0
-        self.prev_now = now
+        self.expire(now)
         still = []
         for n in self.sustains:
             if not n.holding:
                 continue
-            end = n.time + n.dur
-            if now >= end:
-                n.holding = False
-                n.sustain_end_state = "done"
-                self.stats.sustains_done += 1
-                self.stats.score += 50 * self.stats.multiplier
-                continue
-            self.stats.score += 40 * self.stats.multiplier * dt
-            still.append(n)
+            self.score_sustain(n, now)
+            if now >= n.time + n.dur:
+                self.complete_sustain(n)
+            else:
+                still.append(n)
         self.sustains = still
 
     # -- drawing --------------------------------------------------------------
@@ -653,7 +679,7 @@ class Game:
         c.text(hx + (HIGHWAY_W - len(streak)) // 2, strike + 3, streak, TEXT)
 
         # Progress bar.
-        frac = max(0.0, min(1.0, now / song.duration))
+        frac = max(0.0, min(1.0, now / self.duration))
         filled = int(frac * HIGHWAY_W)
         c.text(hx, c.h - 1, "━" * filled, (150, 150, 170))
         c.text(hx + filled, c.h - 1, "━" * (HIGHWAY_W - filled), (50, 50, 60))
@@ -732,7 +758,7 @@ class Game:
         line("song", song.title, (255, 255, 255))
         line("", song.artist, DIM)
         line("track", song.track_label)
-        line("time", f"{mmss(now)} / {mmss(song.duration)}")
+        line("time", f"{mmss(now)} / {mmss(self.duration)}")
         line("score", f"{int(s.score):,}", (255, 255, 255))
         line("streak", f"{s.streak} (best {s.best_streak})  x{s.multiplier}")
         line("notes", f"{judged}/{total}  acc {acc:.1f}%")
