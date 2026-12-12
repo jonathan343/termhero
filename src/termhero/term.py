@@ -12,6 +12,7 @@ from __future__ import annotations
 import codecs
 import os
 import select
+import signal
 import sys
 import termios
 import time
@@ -149,33 +150,86 @@ def _write(s: str) -> None:
     sys.stdout.flush()
 
 
-class Terminal:
-    """Context manager: raw mode, optional alternate screen, kitty keyboard push/pop."""
+def _write_quietly(s: str) -> None:
+    try:
+        _write(s)
+    except (OSError, ValueError):  # terminal gone or stdout closed: keep restoring
+        pass
 
-    def __init__(self, alt_screen: bool = True, use_kitty: bool = True) -> None:
-        self.fd = sys.stdin.fileno()
+
+class Terminal:
+    """Context manager: raw mode, optional alternate screen, kitty keyboard push/pop.
+
+    Restoring the terminal must survive anything: an error halfway through
+    setup, a failing write during teardown (e.g. the terminal went away), or
+    SIGTERM/SIGHUP, which are turned into SystemExit so cleanup still runs.
+    """
+
+    def __init__(self, alt_screen: bool = True, use_kitty: bool = True, fd: int | None = None) -> None:
+        self.fd = sys.stdin.fileno() if fd is None else fd
         self.alt_screen = alt_screen
         self.use_kitty = use_kitty
         self.kitty = False
+        self._alt_active = False
+        self._saved = None
+        self._old_handlers: dict[int, object] = {}
         self.input = Input(self.fd)
 
     def __enter__(self) -> Terminal:
         self._saved = termios.tcgetattr(self.fd)
-        tty.setraw(self.fd)
-        if self.alt_screen:
-            _write("\x1b[?1049h\x1b[?25l\x1b[2J")
-        # The kitty flag stack is per-screen, so probe/push after switching screens.
-        if self.input.probe_kitty() and self.use_kitty:
-            _write(f"\x1b[>{KITTY_FLAGS}u")
-            self.kitty = True
+        try:
+            self._install_signal_handlers()
+            tty.setraw(self.fd)
+            if self.alt_screen:
+                self._alt_active = True
+                _write("\x1b[?1049h\x1b[?25l\x1b[2J")
+            # The kitty flag stack is per-screen, so probe/push after switching screens.
+            if self.input.probe_kitty() and self.use_kitty:
+                self.kitty = True
+                _write(f"\x1b[>{KITTY_FLAGS}u")
+        except BaseException:
+            self._restore()
+            raise
         return self
 
     def __exit__(self, *exc) -> None:
-        if self.kitty:
-            _write("\x1b[<u")
-        if self.alt_screen:
-            _write("\x1b[0m\x1b[?25h\x1b[?1049l")
-        termios.tcsetattr(self.fd, termios.TCSAFLUSH, self._saved)
+        self._restore()
+
+    def _restore(self) -> None:
+        try:
+            if self.kitty:
+                self.kitty = False
+                _write_quietly("\x1b[<u")
+            if self._alt_active:
+                self._alt_active = False
+                _write_quietly("\x1b[0m\x1b[?25h\x1b[?1049l")
+        finally:
+            try:
+                if self._saved is not None:
+                    termios.tcsetattr(self.fd, termios.TCSAFLUSH, self._saved)
+            except (termios.error, OSError):
+                pass
+            finally:
+                self._restore_signal_handlers()
+
+    def _install_signal_handlers(self) -> None:
+        def exit_cleanly(signum, frame):
+            raise SystemExit(128 + signum)
+
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            try:
+                if signal.getsignal(sig) == signal.SIG_DFL:  # don't override a host app's handler
+                    self._old_handlers[sig] = signal.signal(sig, exit_cleanly)
+            except (ValueError, OSError):  # not the main thread, or unsupported
+                pass
+
+    def _restore_signal_handlers(self) -> None:
+        for sig, handler in self._old_handlers.items():
+            try:
+                signal.signal(sig, handler)
+            except (ValueError, OSError):
+                pass
+        self._old_handlers.clear()
 
     @property
     def size(self) -> tuple[int, int]:
