@@ -21,11 +21,26 @@ def main() -> None:
         keytest(use_kitty=not args.no_kitty)
         return
 
+    if argv[:1] == ["add"]:
+        ad = _Parser(
+            prog="termhero add",
+            description="Copy songs into your termhero library, checking that each one plays.",
+        )
+        ad.add_argument("paths", nargs="+", type=Path, help=".sng files, .zip archives, or song folders")
+        ad.add_argument("--replace", action="store_true", help="update songs already in your library")
+        args = ad.parse_args(argv[1:])
+        from .importer import add, print_report
+        from .library import songs_home
+
+        dest = songs_home()
+        sys.exit(print_report(add(args.paths, dest, replace=args.replace), dest))
+
     parser = _Parser(
         prog="termhero",
         description="A guitar rhythm game for your terminal. Comes with three songs and plays Clone Hero songs "
         "(folders or .sng files).",
-        epilog="Other commands: `termhero keytest` shows which key events your terminal reports.",
+        epilog="Other commands: `termhero add PATH...` adds songs to your library, and `termhero keytest` "
+        "shows which key events your terminal reports.",
     )
     parser.add_argument(
         "paths", nargs="*", type=Path,

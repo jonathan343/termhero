@@ -90,11 +90,25 @@ termhero plays songs in the Clone Hero format. It looks for them in these
 folders, when they exist:
 
 - `$TERMHERO_SONGS` (one or more folders, separated by `:`)
-- `~/.termhero/songs`
+- `~/.termhero/songs` (or `$TERMHERO_HOME/songs`)
 - `~/Clone Hero/Songs`, `~/Documents/Clone Hero/Songs` and `~/.clonehero/Songs`
 
-If you already have a Clone Hero library, termhero finds it. Otherwise, put
-songs in `~/.termhero/songs`, or point termhero at them directly:
+If you already have a Clone Hero library, termhero finds it. To add songs
+you've downloaded, use `termhero add`. It takes `.sng` files, `.zip` archives
+(including packs of many songs) and song folders:
+
+```sh
+termhero add ~/Downloads/some-song.sng ~/Downloads/setlist.zip
+```
+
+Each song is checked before it's copied into `~/.termhero/songs`, and the
+summary says which songs were added and why any were skipped. Songs already in
+your library are left alone unless you pass `--replace`. The downloads
+themselves aren't changed, so you can delete them afterwards. `.sng` is the
+simplest to download when a song is offered both ways. For `.rar` or `.7z`
+archives, extract them first and add the folder.
+
+To play songs without adding them, point termhero at them directly:
 
 ```sh
 termhero ~/Downloads/some-song.sng ~/Music/charts
