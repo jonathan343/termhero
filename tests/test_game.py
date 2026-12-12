@@ -461,7 +461,8 @@ def test_picker_shows_all_instruments_and_open_note_hint(width, height):
     rows = ["".join(row) for row in c.ch]
     for label, *_ in INSTRUMENTS.values():
         assert any(row.strip().startswith(label) and row.split()[-4:] == ["1", "─", "─", "─"] for row in rows)
-    assert any("1 open notes on Space" in row for row in rows)
+    assert any("1 open note on Space" in row for row in rows)
+    assert any("1 note   ·" in row for row in rows)
     assert any("Enter play" in row and "Esc back" in row for row in rows)
 
 

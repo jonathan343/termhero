@@ -539,9 +539,9 @@ class Game:
                 track = notes[choice]
                 opens = sum(1 for n in track if n.lane == OPEN_LANE)
                 length = track[-1].time if track else 0
-                self._center(c, yy, f"{len(track)} notes   ·   {mmss(length)}", TEXT)
+                self._center(c, yy, f"{len(track)} note{'s' * (len(track) != 1)}   ·   {mmss(length)}", TEXT)
                 if opens:
-                    self._center(c, yy + 1, f"{opens} open notes on Space", LILAC)
+                    self._center(c, yy + 1, f"{opens} open note{'s' * (opens != 1)} on Space", LILAC)
                 if yy + 3 <= c.h - 5:
                     # Preview the fret colours before the song starts.
                     left = (c.w - HIGHWAY_W) // 2
