@@ -290,3 +290,11 @@ def test_sng_without_data_section_is_rejected(tmp_path):
     p.write_bytes(data[: -(8 + 3)])  # drop the data length field and contents
     with pytest.raises(SngError):
         SngPackage(p)
+
+
+def test_stem_that_changes_between_reads_is_rejected():
+    versions = iter([helpers.wav_bytes(np.zeros((44100, 2), np.float32), 44100),
+                     helpers.wav_bytes(np.zeros((96000, 2), np.float32), 96000)])  # fmt: skip
+    stem = mixdown.open_stem("song.wav", lambda: next(versions))
+    with pytest.raises(ValueError, match="changed while"):
+        mixdown.mix([stem], None)

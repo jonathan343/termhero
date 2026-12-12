@@ -266,3 +266,20 @@ def test_usage_errors_strip_control_characters(monkeypatch, capsys):
         termhero.main()
     err = capsys.readouterr().err
     assert "\x1b" not in err and "-song?[2J.sng" in err
+
+
+def test_external_sigint_during_setup_is_deferred_until_restored(pty, monkeypatch):
+    fd, written = pty
+    before = attrs(fd)
+
+    def probe_and_interrupt(self, timeout=0.5):
+        os.kill(os.getpid(), signal.SIGINT)  # right after the alternate screen switch
+        return True
+
+    monkeypatch.setattr(term.Input, "probe_kitty", probe_and_interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        with term.Terminal(fd=fd):
+            pytest.fail("the body must not run")
+    assert attrs(fd) == before
+    assert "\x1b[<u" in written and written[-1].endswith("\x1b[?1049l")
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler

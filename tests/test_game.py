@@ -372,3 +372,32 @@ def test_score_is_exact_at_half_points_regardless_of_frame_rate():
 
     assert held(30) == held(60) == held(144) == 100 + 40 * 0.3125 + 50
     assert format_score(held(30)) == "163"
+
+
+def test_exact_150ms_sustains_survive_float_subtraction(monkeypatch):
+    import termhero.game as game_module
+
+    class NullPlayer:
+        started = False
+        user_offset = 0.0
+
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("stop after setup")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(game_module, "Player", NullPlayer)
+    from termhero.formats.chartfile import parse_chart
+
+    # 100 BPM, resolution 480: notes every 120 ticks = exactly 150 ms, each held into the next.
+    text = "[Song]\n{\n Resolution = 480\n}\n[SyncTrack]\n{\n 0 = B 100000\n}\n[ExpertSingle]\n{\n"
+    text += "".join(f" {120 * i} = N 0 240\n" for i in range(40)) + "}\n"
+    notes = parse_chart(text).tracks[("guitar", "expert")]
+    g = make_game(notes)
+    g.player = None
+    g.play(g.song)
+    assert all(n.dur > 0 for n in g.song.notes[:-1])

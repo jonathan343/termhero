@@ -95,3 +95,45 @@ def test_bad_page_in_cropped_stream_is_repaired_to_its_offset(opus):
     broken = _bump_granule(cropped, k, 488)
     fixed, changed = repair_opus_granules(broken)
     assert changed == 1 and fixed == cropped
+
+
+def _encode_opus(seconds: float) -> bytes:
+    audio = np.random.default_rng(2).uniform(-0.3, 0.3, (int(48000 * seconds), 2)).astype(np.float32)
+    return helpers.wav_bytes(audio, 48000, "OGG", "OPUS")
+
+
+def _audio_pages_with_granule(data: bytes) -> list[int]:
+    out = []
+    for k, (off, _) in enumerate(_pages(data)):
+        (g,) = struct.unpack_from("<q", data, off + 6)
+        if k >= 2 and g != -1:
+            out.append(k)
+    return out
+
+
+def test_tie_is_broken_by_the_untouched_last_page():
+    # Find a short stream with exactly two non-final audio pages, so a bad first page ties.
+    for seconds in (2.0, 2.5, 3.0, 3.5, 4.0, 1.5):
+        data = _encode_opus(seconds)
+        pages = _audio_pages_with_granule(data)
+        if len(pages) == 3:
+            break
+    else:
+        pytest.skip("encoder paginates differently")
+    broken = _bump_granule(data, pages[0], 488)
+    fixed, changed = repair_opus_granules(broken)
+    assert changed == 1 and fixed == data
+
+
+def test_consistent_stream_is_returned_without_copying(opus):
+    fixed, changed = repair_opus_granules(opus)
+    assert changed == 0 and fixed is opus
+
+
+def test_streams_with_absurd_page_counts_are_not_repaired(opus, monkeypatch):
+    from termhero.formats import oggfix
+
+    monkeypatch.setattr(oggfix, "MAX_PAGES", 5)
+    broken = _bump_granule(opus, len(_pages(opus)) // 2, 488)
+    fixed, changed = repair_opus_granules(broken)
+    assert changed == 0 and fixed is broken

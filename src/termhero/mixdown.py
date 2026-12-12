@@ -113,6 +113,9 @@ def add_stem(stem: Stem, dest: np.ndarray, rate: int) -> int:
     resampler = _Resampler(stem.rate, rate) if stem.rate != rate else None
     written = 0
     with sf.SoundFile(io.BytesIO(stem.data())) as f:
+        # The file is read again here; it must still be the one that was validated.
+        if (f.samplerate, f.channels, f.frames) != (stem.rate, stem.channels, stem.frames):
+            raise ValueError(f"{stem.name} changed while the song was loading")
         while written < len(dest):
             block = f.read(BLOCK, dtype="float32", always_2d=True)
             if not len(block):

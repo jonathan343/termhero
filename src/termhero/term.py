@@ -158,6 +158,11 @@ def _write_quietly(s: str) -> None:
         pass
 
 
+
+def _exit_for(sig: int) -> BaseException:
+    """The exception a deferred signal turns into: KeyboardInterrupt for SIGINT, as Python does."""
+    return KeyboardInterrupt() if sig == signal.SIGINT else SystemExit(128 + sig)
+
 class Terminal:
     """Context manager: raw mode, optional alternate screen, kitty keyboard push/pop.
 
@@ -201,10 +206,10 @@ class Terminal:
                 self.kitty = True
             self._defer = False
             if self._deferred_signal is not None:  # no call in between: the handler can't run here
-                raise SystemExit(128 + self._deferred_signal)
+                raise _exit_for(self._deferred_signal)
         except BaseException as e:
             if (sig := self._restore()) is not None:
-                raise SystemExit(128 + sig) from e
+                raise _exit_for(sig) from e
             raise
         return self
 
@@ -217,10 +222,10 @@ class Terminal:
             self._restore()
             raise
         if sig is not None:
-            raise SystemExit(128 + sig)
+            raise _exit_for(sig)
 
     def _restore(self) -> int | None:
-        """Undo everything __enter__ did. Returns a SIGTERM/SIGHUP that arrived meanwhile, if any."""
+        """Undo everything __enter__ did. Returns a signal that arrived meanwhile, if any."""
         self._defer = True  # from here the signal handler defers instead of raising
         blocked = self._block_signals()
         try:
@@ -272,7 +277,7 @@ class Terminal:
         Only signals whose handler is ours and that the caller wasn't already blocking:
         anything else stays pending for its owner."""
         try:
-            for sig in self._EXIT_SIGNALS:
+            for sig in (*self._EXIT_SIGNALS, signal.SIGINT):
                 if sig in self._old_handlers and sig not in blocked_before and sig in signal.sigpending():
                     signal.sigwait({sig})  # returns at once: the signal is already pending
                     self._deferred_signal = self._deferred_signal or sig
@@ -289,13 +294,15 @@ class Terminal:
     def _install_signal_handlers(self) -> None:
         def exit_cleanly(signum, frame):
             if self._defer:
-                self._deferred_signal = signum  # don't interrupt setup/cleanup; exit after it
+                self._deferred_signal = self._deferred_signal or signum  # exit after setup/cleanup
                 return
-            raise SystemExit(128 + signum)
+            raise _exit_for(signum)
 
-        for sig in self._EXIT_SIGNALS:
+        # Only take over signals still at Python's defaults: don't override a host app's handler.
+        defaults = {signal.SIGTERM: signal.SIG_DFL, signal.SIGHUP: signal.SIG_DFL, signal.SIGINT: signal.default_int_handler}
+        for sig, default in defaults.items():
             try:
-                if signal.getsignal(sig) == signal.SIG_DFL:  # don't override a host app's handler
+                if signal.getsignal(sig) == default:
                     self._old_handlers[sig] = signal.signal(sig, exit_cleanly)
             except (ValueError, OSError):  # not the main thread, or unsupported
                 pass
