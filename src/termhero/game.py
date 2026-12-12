@@ -12,9 +12,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .audio import Player
-from .chart import DIFFICULTIES, HIT, INSTRUMENTS, MISSED, OPEN_LANE, PENDING, Note, Song
+from .chart import DIFFICULTIES, HIT, INSTRUMENTS, MISSED, OPEN_LANE, PENDING, Note, Song, generate_star_phrases
 from .library import PreparedSong, SongEntry, load, prepare, scan, songs_home
-from .render import LOWER, Canvas, Color, Presenter, printable
+from .render import LEFT, LOWER, Canvas, Color, Presenter, printable
 from .settings import OFFSET_LIMIT_MS, Settings
 from .term import PRESS, RELEASE, REPEAT, KeyEvent, Terminal
 
@@ -48,6 +48,10 @@ HIGHWAY_W = 5 * LANE_W + 6
 HUD_W = 37
 PLAY_W = HIGHWAY_W + 3 + HUD_W
 SETTING_SECONDS = 2.5
+STAR = (112, 226, 255)  # star power: electric cyan, apart from every fret colour
+STAR_PHRASE = 0.25  # meter gained per completed phrase
+STAR_READY = 0.5  # meter needed to activate
+STAR_BEATS = 32  # beats a full meter lasts once active
 SUSTAIN_GRACE = 0.08  # releasing this close to the end still counts as finished
 MIN_SUSTAIN = 0.15  # shorter "sustains" (common in .chart files) play as taps
 
@@ -162,6 +166,11 @@ class Stats:
     all_errors: list[float] = field(default_factory=list)
     sustains_done: int = 0
     sustains_dropped: int = 0
+    star_meter: float = 0.0  # 0..1 while inactive; while active, Game.star_meter(t) is the truth
+    star_active: bool = False
+    phrases_done: int = 0
+    phrases_total: int = 0
+    activations: int = 0
 
     @property
     def score(self) -> float:
@@ -171,8 +180,12 @@ class Stats:
         self.micro_score += points * self.multiplier * MICRO
 
     @property
-    def multiplier(self) -> int:
+    def base_multiplier(self) -> int:
         return min(4, 1 + self.streak // 10)
+
+    @property
+    def multiplier(self) -> int:
+        return self.base_multiplier * (2 if self.star_active else 1)
 
     @property
     def hits(self) -> int:
@@ -653,7 +666,8 @@ class Game:
 
     # -- gameplay -------------------------------------------------------------
 
-    def play(self, song: Song) -> str:
+    def setup_song(self, song: Song) -> None:
+        """Per-play state: notes reset, sustains normalised, star power phrases counted."""
         self.song = song
         notes = song.notes
         last_in_lane: dict[int, Note] = {}
@@ -672,7 +686,24 @@ class Game:
         self.note_times = [n.time for n in notes]
         self.max_dur = max((n.dur for n in notes), default=0.0)
         self.beat_times = [t for t, _ in song.beat_lines]
+        self.reset_play_state()
+
+    def reset_play_state(self) -> None:
+        notes = self.song.notes
         self.stats = Stats()
+        if not any(n.phrase >= 0 for n in notes):
+            generate_star_phrases(notes, [t for t, bar in self.song.beat_lines if bar])
+        # Notes left to hit in each star power phrase; a miss removes the phrase.
+        self.phrase_left: dict[int, int] = {}
+        for n in notes:
+            if n.phrase >= 0:
+                self.phrase_left[n.phrase] = self.phrase_left.get(n.phrase, 0) + 1
+        self.phrase_broken: set[int] = set()
+        self.stats.phrases_total = len(self.phrase_left)
+        # Star power drains per quarter note; the demo song's beat lines are quarters already.
+        self.quarters = self.song.quarters or [t for t, _ in self.song.beat_lines]
+        self.star_end_beat = 0.0  # while active, the (fractional) quarter where star power runs out
+        self.star_flash = -1.0  # perf_counter of the last phrase completion or activation
         self.details = False
         self.notice_until = 0.0
         self.first_pending = 0
@@ -683,6 +714,8 @@ class Game:
         self.judgment: tuple[str, Color, float, float] | None = None  # text, color, err, perf time
         self.clock_floor = -1e9  # song time never goes below this, for frames and key events
 
+    def play(self, song: Song) -> str:
+        self.setup_song(song)
         try:
             self.player = Player(song.backing, song.lead, song.sample_rate, null_backend=self.null_audio)
             self.player.user_offset = self.user_offset
@@ -761,6 +794,11 @@ class Game:
         if ev.kind in (PRESS, REPEAT):
             if key == "i" and ev.kind == PRESS:
                 self.details = not self.details
+            elif key == "enter" and ev.kind == PRESS:
+                if self.player.started and not self.autoplay:
+                    t = self.song_time(ev.t)
+                    self.advance(t)
+                    self.activate_star(t)
             elif key == "c" and ev.kind == PRESS:
                 if len(self.stats.recent_errors) >= 5:
                     self.set_offset(self.user_offset + statistics.mean(self.stats.recent_errors))
@@ -802,6 +840,11 @@ class Game:
         s.streak += 1
         s.best_streak = max(s.best_streak, s.streak)
         s.add_points({"PERFECT": 100, "GREAT": 70, "OK": 40}[tier])
+        if n.phrase in self.phrase_left:
+            self.phrase_left[n.phrase] -= 1
+            if not self.phrase_left[n.phrase]:
+                del self.phrase_left[n.phrase]
+                self.complete_phrase(n.time + err)
         s.recent_errors.append(err)
         s.all_errors.append(err)
         color = TIERS[tier]
@@ -816,12 +859,64 @@ class Game:
             self.sustains.append(n)
 
     def miss(self, n: Note) -> None:
+        if self.phrase_left.pop(n.phrase, None) is not None:
+            self.phrase_broken.add(n.phrase)
         n.state = MISSED
         self.stats.counts["MISS"] += 1
         self.stats.streak = 0
         self.judgment = ("MISS", ERROR, 0.0, time.perf_counter())
         assert self.player is not None
         self.player.lead_target = 0.0
+
+    # -- star power -----------------------------------------------------------
+
+    def beat_at(self, t: float) -> float:
+        """Fractional quarter-note number at song time t, extrapolated past either end of the map."""
+        bt = self.quarters
+        if len(bt) < 2:
+            return t / 0.5
+        i = min(max(bisect_right(bt, t) - 1, 0), len(bt) - 2)
+        return i + (t - bt[i]) / max(bt[i + 1] - bt[i], 1e-6)
+
+    def time_at_beat(self, b: float) -> float:
+        bt = self.quarters
+        if len(bt) < 2:
+            return b * 0.5
+        i = min(max(math.floor(b), 0), len(bt) - 2)
+        return bt[i] + (b - i) * (bt[i + 1] - bt[i])
+
+    def star_meter(self, t: float) -> float:
+        s = self.stats
+        if s.star_active:
+            return max(0.0, min(1.0, (self.star_end_beat - self.beat_at(t)) / STAR_BEATS))
+        return s.star_meter
+
+    def can_activate(self) -> bool:
+        return not self.stats.star_active and self.stats.star_meter >= STAR_READY - 1e-9
+
+    def complete_phrase(self, t: float) -> None:
+        s = self.stats
+        s.phrases_done += 1
+        self.star_flash = time.perf_counter()
+        if s.star_active:
+            # Extends the run, but never past a full meter from now.
+            self.star_end_beat = min(self.star_end_beat + STAR_PHRASE * STAR_BEATS, self.beat_at(t) + STAR_BEATS)
+        else:
+            s.star_meter = min(1.0, s.star_meter + STAR_PHRASE)
+
+    def activate_star(self, t: float) -> None:
+        s = self.stats
+        if not self.can_activate():
+            return
+        s.star_active = True
+        s.activations += 1
+        self.star_end_beat = self.beat_at(t) + s.star_meter * STAR_BEATS
+        s.star_meter = 0.0
+        self.star_flash = time.perf_counter()
+
+    def end_star(self) -> None:
+        self.stats.star_active = False
+        self.stats.star_meter = 0.0
 
     def release(self, lane: int, t: float) -> None:
         for n in self.sustains:
@@ -855,9 +950,10 @@ class Game:
     def advance(self, t: float) -> None:
         """Settle everything that happens before song time t, in time order.
 
-        Misses (a note's window closing) and sustain completions both change
-        the streak or multiplier, so they are applied one at a time, earliest
-        first, with held sustains scored up to each one before it happens.
+        Misses (a note's window closing), sustain completions and star power
+        running out all change the streak or multiplier, so they are applied
+        one at a time, earliest first, with held sustains scored up to each one
+        before it happens.
         """
         notes = self.song.notes
         while True:
@@ -868,7 +964,12 @@ class Game:
             holding = [s for s in self.sustains if s.holding]
             ending = min(holding, key=lambda s: s.time + s.dur, default=None)
             end_at = ending.time + ending.dur if ending else math.inf
-            if end_at <= t and end_at <= miss_at:
+            star_at = self.time_at_beat(self.star_end_beat) if self.stats.star_active else math.inf
+            if star_at <= t and star_at < end_at and star_at <= miss_at:
+                for s in holding:
+                    self.score_sustain(s, star_at)
+                self.end_star()
+            elif end_at <= t and end_at <= miss_at:
                 for s in holding:
                     self.score_sustain(s, end_at)
                 self.complete_sustain(ending)
@@ -895,6 +996,11 @@ class Game:
                     self.advance(n.time)  # settle earlier misses and sustain ends first
                     self.hit(n, now - n.time)
                     self.last_press[n.lane] = time.perf_counter()
+            # Activate once charged, as long as notes are coming to spend it on.
+            nxt = self.first_pending
+            if self.can_activate() and nxt < len(notes) and notes[nxt].time - now < 1.0:
+                self.advance(now)
+                self.activate_star(now)
         self.advance(now)
 
     # -- drawing --------------------------------------------------------------
@@ -922,15 +1028,22 @@ class Game:
         def yc(t: float) -> float:
             return strike + 0.5 - (t - now) / self.lookahead * span
 
-        # Fixed rails, with a pool of lane colour just above each fret.
-        c.fill(hx, top, highway_w, strike - top + 1, LANE_BG)
+        # Fixed rails, with a pool of lane colour just above each fret. Star power
+        # tints the highway and lights the outer rails; a charged meter lights the arrows.
+        active = self.stats.star_active
+        lane_bg = mix(LANE_BG, STAR, 0.12) if active else LANE_BG
+        bar_col = mix(BAR_LINE, STAR, 0.45) if active else BAR_LINE
+        beat_col = mix(BEAT_LINE, STAR, 0.3) if active else BEAT_LINE
+        c.fill(hx, top, highway_w, strike - top + 1, lane_bg)
         for k in range(6):
             x = hx + k * (lane_w + 1)
+            rail = (STAR if k in (0, 5) else mix(SEP, STAR, 0.35)) if active else SEP
             for y in range(top, strike):
-                c.set(x, y, "│", SEP)
+                c.set(x, y, "│", rail)
             c.set(x, strike, "┼", DIM)
-        c.set(hx, strike, "»", TEXT, bold=True)
-        c.set(hx + highway_w - 1, strike, "«", TEXT, bold=True)
+        arrows = STAR if active or self.can_activate() else TEXT
+        c.set(hx, strike, "»", arrows, bold=True)
+        c.set(hx + highway_w - 1, strike, "«", arrows, bold=True)
 
         open_flash = perf - self.last_hit[OPEN_LANE] < 0.12
         for lane in range(5):
@@ -940,8 +1053,8 @@ class Game:
             pressed = self.is_pressed(lane, perf)
             for dy in range(1, 4):
                 glow = (4 - dy) * (0.12 if flash else 0.06 if pressed else 0.025)
-                c.fill(x, strike - dy, lane_w, 1, mix(LANE_BG, col, glow))
-            bg = mix(col, TEXT, 0.55) if flash else mix(LANE_BG, col, 0.55 if pressed else 0.2)
+                c.fill(x, strike - dy, lane_w, 1, mix(lane_bg, col, glow))
+            bg = mix(col, TEXT, 0.55) if flash else mix(lane_bg, col, 0.55 if pressed else 0.2)
             c.text(x, strike, "━" * lane_w, TEXT if flash else col, bg)
             key = LANE_KEYS[lane].upper().center(lane_w)
             c.text(x, strike + 1, key, INK if pressed or flash else col, col if pressed or flash else PANEL, bold=True)
@@ -954,11 +1067,11 @@ class Game:
                 line = "─" * lane_w if is_bar else "·" + " " * (lane_w - 2) + "·"
                 for lane in range(5):
                     x = self.lane_x(hx, lane, lane_w)
-                    c.text(x, y, line, BAR_LINE if is_bar else BEAT_LINE)
+                    c.text(x, y, line, bar_col if is_bar else beat_col)
                     if is_bar:
-                        c.set(x - 1, y, "┼" if lane else "├", BAR_LINE)
+                        c.set(x - 1, y, "┼" if lane else "├", bar_col)
                 if is_bar:
-                    c.set(hx + highway_w - 1, y, "┤", BAR_LINE)
+                    c.set(hx + highway_w - 1, y, "┤", bar_col)
 
         # Notes (tails first, then gems).
         horizon = now + self.lookahead * 1.05
@@ -974,10 +1087,12 @@ class Game:
             if n.state == HIT:
                 continue
             col = MISS_GRAY if n.state == MISSED else LANE_COLORS[n.lane]
+            star = n.state == PENDING and n.phrase >= 0 and n.phrase not in self.phrase_broken
             if n.lane == OPEN_LANE:
-                self.draw_gem(c, hx + 1, highway_w - 2, yc(n.time), col, top, strike)
+                self.draw_gem(c, hx + 1, highway_w - 2, yc(n.time), col, top, strike, star)
             else:
-                self.draw_gem(c, self.lane_x(hx, n.lane, lane_w) + 1, lane_w - 2, yc(n.time), col, top, strike)
+                x = self.lane_x(hx, n.lane, lane_w) + 1
+                self.draw_gem(c, x, lane_w - 2, yc(n.time), col, top, strike, star)
 
         if not self.player or not self.player.started:
             c.text(hx + highway_w // 2 - 8, top + 3, " Starting audio… ", INK, ACCENT, bold=True)
@@ -1013,24 +1128,39 @@ class Game:
         judged = s.hits + s.counts["MISS"]
         acc = s.hits / judged * 100 if judged else 100.0
         if show_hud:
-            self.draw_hud(c, hx + highway_w + gap, acc, perf)
+            self.draw_hud(c, hx + highway_w + gap, acc, perf, now)
         else:
             if perf < self.notice_until:
                 self._center(c, strike + 3, self.setting_notice, LILAC)
             else:
                 c.text(hx, strike + 3, f"SCORE {format_score(s.score)}", ACCENT)
                 c.text(hx + 18, strike + 3, f"{acc:5.1f}%", TEXT)
-                c.text(hx + 27, strike + 3, "I details", DIM)
-            self.draw_streak(c, hx, strike + 4)
+                if self.can_activate():
+                    c.text(hx + 27, strike + 3, "ENTER ✶", STAR, bold=True)
+                else:
+                    c.text(hx + 27, strike + 3, "I details", DIM)
+            self.draw_streak(c, hx, strike + 4, now, compact=True)
 
-    def draw_streak(self, c: Canvas, x: int, y: int) -> None:
+    def draw_streak(self, c: Canvas, x: int, y: int, now: float, compact: bool = False) -> None:
         s = self.stats
         c.text(x, y, "STREAK", DIM)
         c.text(x + 7, y, str(s.streak), TEXT, bold=True)
-        lit = 10 if s.multiplier == 4 else s.streak % 10
+        lit = 10 if s.base_multiplier == 4 else s.streak % 10
         c.text(x + 19, y, "▐" * lit, ACCENT)
         c.text(x + 19 + lit, y, "▐" * (10 - lit), SEP)
-        c.text(x + 32, y, f" ×{s.multiplier} ", INK, ACCENT, bold=True)
+        badge = STAR if s.star_active else ACCENT
+        c.text(x + 32, y, f" ×{s.multiplier} ".ljust(4), INK, badge, bold=True)
+        if compact and len(str(s.streak)) <= 4:
+            # A one-cell-per-phrase meter in the gap after the streak count.
+            c.set(x + 12, y, "✶", STAR if s.star_active or self.can_activate() else DIM)
+            self.draw_meter(c, x + 13, y, 4, self.star_meter(now))
+
+    def draw_meter(self, c: Canvas, x: int, y: int, cells: int, frac: float) -> None:
+        """A left-to-right bar in eighths of a cell; the half-way cell edge marks the threshold."""
+        eighths = round(frac * cells * 8)
+        for i in range(cells):
+            k = max(0, min(8, eighths - 8 * i))
+            c.set(x + i, y, LEFT[k] if k else "·", STAR if k else SEP, PANEL)
 
     def is_pressed(self, lane: int, perf: float) -> bool:
         if self.kitty and not self.autoplay:
@@ -1038,16 +1168,26 @@ class Game:
         return perf - self.last_press[lane] < 0.1
 
     def draw_gem(
-        self, c: Canvas, x0: int, width: int, center: float, col: tuple[int, int, int], top: int, strike: int
+        self,
+        c: Canvas,
+        x0: int,
+        width: int,
+        center: float,
+        col: tuple[int, int, int],
+        top: int,
+        strike: int,
+        star: bool = False,
     ) -> None:
         r = math.floor(center - 0.5)
         k = round((center - 0.5 - r) * 8)
         # Pale inset face with two darker end caps. Invert a lower block for
         # the upper fraction, so both rows meet even over a tinted fret.
-        edge = scale(col, 0.73)
-        highlight = mix(col, TEXT, 0.32)
+        # Star power gems keep lane-coloured caps around an electric face.
+        edge = col if star else scale(col, 0.73)
+        highlight = mix(STAR, TEXT, 0.45) if star else mix(col, TEXT, 0.32)
+        body = STAR if star else col
         for i in range(width):
-            face = edge if i in (0, width - 1) else highlight if i in (1, width - 2) else col
+            face = edge if i in (0, width - 1) else highlight if i in (1, width - 2) else body
             x = x0 + i
             if top <= r <= strike and k < 8:
                 c.set(x, r, LOWER[8 - k], face)
@@ -1081,7 +1221,16 @@ class Game:
             c.text(start, y, label.center(size), color, PANEL, bold=True)
             c.text(start, y + 1, str(value).center(size), TEXT, PANEL)
 
-    def draw_hud(self, c: Canvas, x: int, acc: float, perf: float) -> None:
+    def draw_star_row(self, c: Canvas, x: int, y: int, now: float, perf: float) -> None:
+        s = self.stats
+        fresh = perf - self.star_flash < 0.4
+        label = STAR if s.star_active or self.can_activate() or fresh else DIM
+        c.text(x, y, "STAR POWER", label, bold=fresh or s.star_active)
+        self.draw_meter(c, x + 19, y, 10, self.star_meter(now))
+        if self.can_activate():
+            c.text(x + 32, y, "ENTER", INK, STAR, bold=True)
+
+    def draw_hud(self, c: Canvas, x: int, acc: float, perf: float, now: float) -> None:
         s, song = self.stats, self.song
         w = HUD_W
         c.text(x, 0, "▂▅█▃▆", PINK)
@@ -1103,7 +1252,8 @@ class Game:
             y = min(5, streak_y - 1)
             c.text(x, y, f"SCORE  {score}", ACCENT, bold=True)
             c.text(x + w - len(accuracy), y, accuracy, TEXT)
-        self.draw_streak(c, x, streak_y)
+        self.draw_streak(c, x, streak_y, now)
+        self.draw_star_row(c, x, streak_y + (1 if self.details else 2), now, perf)
 
         if self.details:
             self.draw_details(c, x, streak_y + 2)
@@ -1201,6 +1351,9 @@ class Game:
         self.draw_counts(c, x, y, w)
         if s.sustains_done or s.sustains_dropped:
             self._center(c, y + 3, f"Sustains   {s.sustains_done} held   {s.sustains_dropped} dropped", TEXT)
+        if s.phrases_total:
+            used = f"used {s.activations}×" if s.activations else "never used"
+            self._center(c, y + 4, f"Star power   {s.phrases_done} of {s.phrases_total} phrases   {used}", STAR)
         if len(s.all_errors) >= 5:
             mean = statistics.mean(s.all_errors) * 1000
             sd = statistics.pstdev(s.all_errors) * 1000

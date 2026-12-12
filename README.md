@@ -45,6 +45,8 @@ notes as they cross the line at the bottom of the highway.
   sustains for as long as they last, like on a guitar controller.
 - **Tight timing**: the clock follows the audio stream itself, and a built-in
   calibration measures your speaker or headphone delay.
+- **Star power**: complete the marked phrases to charge a meter, then press
+  Enter to double your multiplier. Songs that don't mark star power get it too.
 - **Feedback you can hear**: miss a note and the guitar drops out of the mix.
 - **Smooth graphics**: 60 fps with sub-cell note positions, drawn entirely
   with text.
@@ -70,6 +72,7 @@ notes as they cross the line at the bottom of the highway.
 | `-` / `=` | audio offset −/+ 5 ms |
 | `c` | calibrate: shift the offset by your average timing error |
 | `[` / `]`, or `↑` / `↓` during a song | note speed |
+| `Enter` during a song | activate star power once the meter is half full |
 | `i` during a song | show or hide timing, input and audio details |
 | `/` | search the song list |
 | `a` on the song list | add songs (or drop a file onto the terminal) |
@@ -78,6 +81,16 @@ notes as they cross the line at the bottom of the highway.
 Hit a note within 35 ms of the beat for a PERFECT, 70 ms for a GREAT and
 100 ms for an OK. Every ten notes in a row raise your score multiplier, up to
 ×4. Holding a sustain to its end scores extra, and a miss resets your streak.
+
+### Star power
+
+Notes with a cyan face belong to a star power phrase. Hit every note in a
+phrase to fill a quarter of the star power meter. Once the meter is half full,
+press `Enter`: the highway lights up and your multiplier doubles, up to ×8,
+until the meter runs out. A full meter lasts 32 beats, or 8 bars of 4/4, and
+each phrase you complete while it's on keeps it going for 8 beats more.
+Charts that don't mark star power get a phrase of one bar about every 16
+seconds.
 
 ### Calibrating
 
@@ -132,8 +145,8 @@ Supported:
   including open notes.
 - Tempo and time-signature changes, chart offsets and sustain settings.
 
-Not supported yet: drums, 6-fret guitar, star power, hammer-ons and pull-offs
-(every note is pressed), and zipped songs, which you can extract first.
+Not supported yet: drums, 6-fret guitar, and hammer-ons and pull-offs (every
+note is pressed).
 
 Only add songs you have the right to use.
 

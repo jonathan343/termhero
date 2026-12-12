@@ -288,7 +288,7 @@ def load(
     backing, lead, rate = mix(prepared.stems, lead_name, progress)
 
     # Fresh copies so loading the same PreparedSong twice never applies the offset twice.
-    notes = [Note(n.time + chart.offset, n.lane, n.dur) for n in chart.tracks[(instrument, difficulty)]]
+    notes = [Note(n.time + chart.offset, n.lane, n.dur, n.phrase) for n in chart.tracks[(instrument, difficulty)]]
     beats = [(t + chart.offset, bar) for t, bar in chart.tempo.beat_lines(chart.end_tick)]
     return Song(
         title=entry.name,
@@ -301,4 +301,5 @@ def load(
         sample_rate=rate,
         instrument=instrument,
         difficulty=difficulty,
+        quarters=[t + chart.offset for t in chart.tempo.quarter_times(chart.end_tick)],
     )

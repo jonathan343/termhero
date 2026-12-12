@@ -4,7 +4,9 @@ Each instrument is a track named e.g. "PART GUITAR". Five-fret notes sit at
 fixed pitches per difficulty (Expert green = 96 ... orange = 100; Hard is 12
 lower, and so on). Open notes are either pitch base-1 when the track has an
 [ENHANCED_OPENS] text event, or green notes inside a Phase Shift SysEx
-"open" phrase. The tempo map comes from set_tempo events (normally track 0).
+"open" phrase. Star power phrases are note 116 spans (note 103 in older charts
+that have no 116), shared by all difficulties. The tempo map comes from set_tempo
+events (normally track 0).
 """
 
 from __future__ import annotations
@@ -15,12 +17,23 @@ from bisect import bisect_right
 
 import mido
 
-from ..chart import DIFFICULTIES, INSTRUMENTS, OPEN_LANE, Note, ParsedChart, TempoMap, clean_notes
+from ..chart import (
+    DIFFICULTIES,
+    INSTRUMENTS,
+    OPEN_LANE,
+    Note,
+    ParsedChart,
+    TempoMap,
+    clean_notes,
+    merge_spans,
+    span_index,
+)
 
 _GREEN = {"expert": 96, "hard": 84, "medium": 72, "easy": 60}
 _SYSEX_DIFF = {"easy": 0, "medium": 1, "hard": 2, "expert": 3}
 # "All difficulties" is 0xFF in the file, but mido's clip=True turns data bytes into 0x7F.
 _SYSEX_ALL = (0xFF, 0x7F)
+_STAR_POWER, _OLD_STAR_POWER = 116, 103
 _TRACK_TO_INSTRUMENT = {name: inst for inst, (_, _, names, _) in INSTRUMENTS.items() for name in names}
 
 
@@ -84,6 +97,9 @@ def parse_midi(data: bytes, sustain_cutoff: int | None = None) -> ParsedChart:
     tempo = TempoMap(resolution, tempos, sigs)
     tracks: dict[tuple[str, str], list[Note]] = {}
     for inst, (notes, enhanced_opens, sysex_open) in parsed_tracks.items():
+        star = [(s, e) for s, e, p in notes if p == _STAR_POWER]
+        star = star or [(s, e) for s, e, p in notes if p == _OLD_STAR_POWER]
+        star_starts, star_ends = merge_spans(star)
         for diff in DIFFICULTIES:
             green = _GREEN[diff]
             starts, ends = _merge_phrases(
@@ -106,6 +122,7 @@ def parse_midi(data: bytes, sustain_cutoff: int | None = None) -> ParsedChart:
                         time=tempo.seconds(s),
                         lane=lane,
                         dur=tempo.seconds(s + length) - tempo.seconds(s) if length else 0.0,
+                        phrase=span_index(star_starts, star_ends, s),
                     )
                     for s, lane, length in sorted(out)
                 ]
