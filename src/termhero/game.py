@@ -52,9 +52,12 @@ def mix(a: tuple[int, int, int], b: tuple[int, int, int], k: float) -> tuple[int
     return tuple(int(a[i] + (b[i] - a[i]) * k) for i in range(3))  # type: ignore[return-value]
 
 
+MICRO = 1_000_000  # scores are kept as whole micro-points, so sums never drift
+
+
 def format_score(score: float) -> str:
-    """Round (not truncate): sustain points accumulate as floats, so 190 may be 189.9999999."""
-    return f"{round(score):,}"
+    """Round half up. Scores are exact multiples of 1e-6, so the result never depends on frames."""
+    return f"{math.floor(score + 0.5):,}"
 
 
 def mmss(seconds: float) -> str:
@@ -68,7 +71,7 @@ class Quit(Exception):
 
 @dataclass
 class Stats:
-    score: float = 0.0
+    micro_score: int = 0
     streak: int = 0
     best_streak: int = 0
     counts: dict[str, int] = field(default_factory=lambda: {"PERFECT": 0, "GREAT": 0, "OK": 0, "MISS": 0})
@@ -77,6 +80,13 @@ class Stats:
     all_errors: list[float] = field(default_factory=list)
     sustains_done: int = 0
     sustains_dropped: int = 0
+
+    @property
+    def score(self) -> float:
+        return self.micro_score / MICRO
+
+    def add_points(self, points: int) -> None:
+        self.micro_score += points * self.multiplier * MICRO
 
     @property
     def multiplier(self) -> int:
@@ -405,8 +415,14 @@ class Game:
     def play(self, song: Song) -> str:
         self.song = song
         notes = song.notes
-        for n in notes:
+        last_in_lane: dict[int, Note] = {}
+        for n in notes:  # sorted by time
             n.reset()
+            # A sustain ends at the next note in its lane: one key can't hold two notes.
+            if (prev := last_in_lane.get(n.lane)) is not None:
+                prev.dur = min(prev.dur, n.time - prev.time)
+            last_in_lane[n.lane] = n
+        for n in notes:
             if 0 < n.dur < MIN_SUSTAIN:
                 n.dur = 0.0
         self.duration = song.duration  # after normalising sustains; constant from here on
@@ -536,7 +552,7 @@ class Game:
         s.counts[tier] += 1
         s.streak += 1
         s.best_streak = max(s.best_streak, s.streak)
-        s.score += {"PERFECT": 100, "GREAT": 70, "OK": 40}[tier] * s.multiplier
+        s.add_points({"PERFECT": 100, "GREAT": 70, "OK": 40}[tier])
         s.recent_errors.append(err)
         s.all_errors.append(err)
         color = {"PERFECT": (120, 230, 255), "GREAT": (120, 240, 140), "OK": (240, 220, 120)}[tier]
@@ -575,14 +591,17 @@ class Game:
     def score_sustain(self, n: Note, upto: float) -> None:
         upto = min(upto, n.time + n.dur)
         if upto > n.scored_to:
-            self.stats.score += 40 * self.stats.multiplier * (upto - n.scored_to)
+            # 40 points per second, counted in whole microseconds: rounding each endpoint (not
+            # each interval) makes the total independent of how frames split the hold.
+            held_us = round(upto * MICRO) - round(n.scored_to * MICRO)
+            self.stats.micro_score += 40 * self.stats.multiplier * held_us
             n.scored_to = upto
 
     def complete_sustain(self, n: Note) -> None:
         n.holding = False
         n.sustain_end_state = "done"
         self.stats.sustains_done += 1
-        self.stats.score += 50 * self.stats.multiplier
+        self.stats.add_points(50)
 
     def advance(self, t: float) -> None:
         """Settle everything that happens before song time t, in time order.
@@ -624,6 +643,7 @@ class Game:
                 if n.time > now:
                     break
                 if n.state == PENDING:
+                    self.advance(n.time)  # settle earlier misses and sustain ends first
                     self.hit(n, now - n.time)
                     self.last_press[n.lane] = time.perf_counter()
         self.advance(now)

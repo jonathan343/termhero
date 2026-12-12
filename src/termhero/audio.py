@@ -42,15 +42,17 @@ class SongClock:
     def on_callback(self, t: float, start: int, frames: int) -> None:
         """Called from the audio thread when the device asks for frames [start, start+frames)."""
         period = frames / self.sr
-        # Judge the gap by the period the device was running at before it, not the incoming
-        # callback's size: a device can resume with a much larger buffer.
-        expected = self.period or period
+        # Judge the gap by the smaller of the old and new periods, so a device that resumes
+        # with a different buffer size can't hide a stall behind a larger threshold.
+        expected = min(self.period or period, period)
         if self._last_t is not None and t - self._last_t > max(STALL_SECONDS, 5 * expected):
             self._samples.clear()  # the old wall-clock mapping no longer holds
         self._last_t = t
         self.period = period
-        # Allow one extra period of slack for callback jitter before freezing.
-        self._limit = (start + 2 * frames) / self.sr
+        # Never report past the end of the audio handed to the device so far. If callbacks
+        # stop, the clock freezes exactly where the stream resumes, so judgments made during
+        # a stall never run ahead of the audio. (A late callback costs a tiny freeze.)
+        self._limit = (start + frames) / self.sr
         self._callbacks += 1
         if self._callbacks > 3:  # skip initial buffer priming
             self._samples.append(start / self.sr - t)

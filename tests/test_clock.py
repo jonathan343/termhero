@@ -21,8 +21,11 @@ def feed(clock: SongClock, t0: float, pos0: int, n: int) -> tuple[float, int]:
 def test_steady_clock_tracks_the_stream():
     c = SongClock(SR, latency=0.03)
     t, pos = feed(c, 100.0, 0, 50)
-    # Halfway through the next period, song time = stream position - latency.
-    assert c.song_time(t + 0.005) == pytest.approx(pos / SR + 0.005 - 0.03, abs=1e-6)
+    # Halfway through the last delivered period, song time = stream position - latency.
+    last_start = pos - FRAMES
+    assert c.song_time(t - 0.005) == pytest.approx(last_start / SR + 0.005 - 0.03, abs=1e-6)
+    # It never runs past the audio handed over so far, even if the next callback is late.
+    assert c.song_time(t + 0.005) == pytest.approx(pos / SR - 0.03, abs=1e-6)
 
 
 def test_clock_freezes_while_audio_is_stalled():
@@ -62,3 +65,25 @@ def test_stall_detected_when_device_resumes_with_a_bigger_buffer():
     # 300 ms gap, then a 100 ms callback: the gap is judged against the old 10 ms period.
     c.on_callback(t + 0.3, pos, 4800)
     assert c.song_time(t + 0.3) == pytest.approx(pos / SR, abs=1e-6)
+
+
+def test_stall_freezes_exactly_where_the_stream_resumes():
+    # The review's case: 10 ms callbacks, 30 ms latency, 300 ms stall.
+    c = SongClock(SR, latency=0.03)
+    t, pos = feed(c, 100.0, 0, 50)
+    frozen = c.song_time(t + 0.3)  # a frame drawn during the stall
+    c.on_callback(t + 0.3, pos, FRAMES)  # audio resumes where it stopped
+    assert c.song_time(t + 0.3) == pytest.approx(frozen, abs=1e-9)  # no step back, nothing premature
+
+
+def test_stall_detected_when_device_resumes_with_a_smaller_buffer():
+    c = SongClock(SR, latency=0.0)
+    big = 4800  # 100 ms callbacks
+    t, pos = 100.0, 0
+    for _ in range(50):
+        c.on_callback(t, pos, big)
+        t, pos = t + 0.1, pos + big
+    c.on_callback(t + 0.3, pos, FRAMES)  # 300 ms late, then 10 ms callbacks
+    assert c.song_time(t + 0.3) == pytest.approx(pos / SR, abs=1e-6)
+    c.on_callback(t + 0.31, pos + FRAMES, FRAMES)
+    assert c.song_time(t + 0.31) == pytest.approx((pos + FRAMES) / SR, abs=1e-6)

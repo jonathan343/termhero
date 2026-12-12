@@ -318,3 +318,57 @@ def test_offset_adjustments_stay_finite_and_in_range():
     assert g.user_offset == 1.0
     g.set_offset(float("nan"))
     assert g.user_offset == 1.0
+
+
+def test_autoplay_settles_sustain_ends_before_later_hits():
+    def run(update_times):
+        notes = [Note(0.1 * i, 0) for i in range(8)] + [Note(1.0, 1, dur=1.0), Note(2.005, 2)]
+        g = make_game(notes)
+        g.autoplay = True
+        for t in [0.1 * i for i in range(8)] + [1.0, *update_times, 3.0]:
+            g.update(t)
+        return g.stats.score
+
+    assert run([2.000, 2.005]) == pytest.approx(run([2.005])) == pytest.approx(800 + 100 + 40 + 50 + 200)
+
+
+def test_sustain_is_cut_at_the_next_note_in_its_lane(monkeypatch):
+    import termhero.game as game_module
+
+    class NullPlayer:
+        started = False
+        user_offset = 0.0
+
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("stop after setup")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(game_module, "Player", NullPlayer)
+    notes = [Note(1.0, 0, dur=5.0), Note(1.0, 1, dur=5.0), Note(1.1, 1, dur=1.0), Note(2.0, 0)]
+    g = make_game(notes)
+    g.player = None
+    g.play(g.song)
+    # Lane 0 cut to 1 s; lane 1's first cut to 0.1 s, which is then a tap.
+    assert [round(n.dur, 9) for n in g.song.notes] == [1.0, 0.0, 1.0, 0.0]
+
+
+def test_score_is_exact_at_half_points_regardless_of_frame_rate():
+    from termhero.game import format_score
+
+    def held(fps):
+        g = make_game([Note(1.0, 0, dur=0.3125)])
+        press(g, "a", 1.0)
+        k = 1
+        while 1.0 + k / fps < 1.3125:
+            g.update(1.0 + k / fps)
+            k += 1
+        release(g, "a", 1.3125)
+        return g.stats.score
+
+    assert held(30) == held(60) == held(144) == 100 + 40 * 0.3125 + 50
+    assert format_score(held(30)) == "163"
