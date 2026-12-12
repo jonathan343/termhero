@@ -308,7 +308,7 @@ class Game:
             bg = SELECT_BG if selected else None
             if selected:
                 c.fill(0, y, c.w, 1, SELECT_BG)
-            right = "demo" if entry.kind == "demo" else "  ".join(
+            right = "demo" if entry.kind == "demo" else "built-in" if entry.builtin else "  ".join(
                 x for x in (entry.charter[:18], mmss(entry.length_ms / 1000) if entry.length_ms else "") if x
             )
             title_w = c.w - len(right) - 6
@@ -325,11 +325,11 @@ class Game:
         if self.searching or self.query:
             c.text(1, y + 1, f"/ {self.query}" + ("▏" if self.searching else ""), ACCENT)
             c.text(c.w - 30, y + 1, f"{len(items)} of {len(self.entries)} songs"[:29], DIM)
-        elif len(self.entries) <= 1:
-            hint = "No Clone Hero songs found. Add song folders or .sng files to ~/.termhero/songs, or run: termhero PATH"
+        elif not (own := sum(1 for e in self.entries if e.kind != "demo" and not e.builtin)):
+            hint = "Add your own: Clone Hero songs in ~/.termhero/songs, or run: termhero PATH"
             c.text(1, y + 1, hint[: c.w - 2], (240, 200, 100))
         else:
-            c.text(1, y + 1, f"{len(self.entries) - 1} songs from {', '.join(self.song_dirs)}"[: c.w - 2], DIM)
+            c.text(1, y + 1, f"{own} songs from {', '.join(self.song_dirs)}"[: c.w - 2], DIM)
         if self.message and time.perf_counter() - self.message[2] < 8:
             c.text(1, y + 2, self.message[0][: c.w - 2], self.message[1])
         keys = "[↑↓] move  [enter] play  [/] search  [-][=] offset  [[][]] speed  [q] quit"

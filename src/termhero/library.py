@@ -35,6 +35,19 @@ STREAM_KEYS = {
 }  # fmt: skip
 
 
+BUNDLED_SONGS = Path(__file__).resolve().parent / "songs"
+
+
+def bundled_songs() -> list[SongEntry]:
+    """Songs shipped with termhero, in their folders' order (the folder names are numbered)."""
+    if not BUNDLED_SONGS.is_dir():
+        return []
+    entries, _ = scan([BUNDLED_SONGS])
+    for e in entries:
+        e.builtin = True
+    return sorted(entries, key=lambda e: e.path.name if e.path else "")
+
+
 def default_song_dirs() -> list[Path]:
     home = Path.home()
     candidates = [
@@ -117,6 +130,7 @@ class SongEntry:
     artist: str = ""
     charter: str = ""
     length_ms: int = 0
+    builtin: bool = False  # shipped with termhero
 
     @property
     def search_text(self) -> str:

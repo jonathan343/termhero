@@ -36,9 +36,12 @@ def parse_midi(data: bytes, sustain_cutoff: int | None = None) -> ParsedChart:
     parsed_tracks: dict[str, tuple[list[tuple[int, int, int]], bool, list[tuple[int, int, int]]]] = {}
     end_tick = 0
 
-    for track in mid.tracks:
+    instruments = [_TRACK_TO_INSTRUMENT.get(track.name.strip().upper()) for track in mid.tracks]
+    if not any(instruments) and (fallback := _frets_on_fire_guitar_track(mid)) is not None:
+        instruments[fallback] = "guitar"
+
+    for track, inst in zip(mid.tracks, instruments):
         tick = 0
-        inst = _TRACK_TO_INSTRUMENT.get(track.name.strip().upper())
         active: dict[int, int] = {}
         notes: list[tuple[int, int, int]] = []  # (start, end, pitch)
         sysex_open: list[tuple[int, int, int]] = []  # (diff, start, end)
@@ -108,6 +111,21 @@ def parse_midi(data: bytes, sustain_cutoff: int | None = None) -> ParsedChart:
             if converted:
                 tracks[(inst, diff)] = converted
     return ParsedChart(tempo=tempo, tracks=tracks, end_tick=end_tick)
+
+
+_GUITAR_PITCHES = {g + lane for g in _GREEN.values() for lane in range(5)}
+
+
+def _frets_on_fire_guitar_track(mid: mido.MidiFile) -> int | None:
+    """Original Frets on Fire charts (2006-2008) predate track names: the guitar part is
+    whichever track has notes in the difficulty ranges, often named after the sequencer
+    ("Sampler (MIDI)") or not named at all. Pick the track with the most such notes."""
+    best, best_count = None, 0
+    for i, track in enumerate(mid.tracks):
+        count = sum(1 for m in track if m.type == "note_on" and m.velocity and m.note in _GUITAR_PITCHES)
+        if count > best_count:
+            best, best_count = i, count
+    return best
 
 
 def _merge_phrases(phrases: list[tuple[int, int]]) -> tuple[list[int], list[int]]:

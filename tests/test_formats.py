@@ -201,3 +201,42 @@ def test_same_tick_tempo_changes_keep_file_order():
     assert TempoMap(480, [(0, 500000.0), (0, 250000.0)]).seconds(480) == pytest.approx(0.25)
     assert TempoMap(480, [(0, 250000.0), (0, 500000.0)]).seconds(480) == pytest.approx(0.5)
     assert TempoMap(480, [], [(0, 7, 3), (0, 3, 2)]).time_sigs == [(0, 3, 2)]
+
+
+def _fof_midi(track_name):
+    import io
+
+    import mido
+
+    mid = mido.MidiFile(ticks_per_beat=96)
+    tempo = mido.MidiTrack([mido.MetaMessage("set_tempo", tempo=500000, time=0)])
+    notes = mido.MidiTrack()
+    if track_name is not None:
+        notes.append(mido.MetaMessage("track_name", name=track_name, time=0))
+    for pitch in (96, 84, 72):  # expert, hard and medium green on the first beat
+        notes.append(mido.Message("note_on", note=pitch, velocity=100, time=0))
+    for i, pitch in enumerate((96, 84, 72)):
+        notes.append(mido.Message("note_off", note=pitch, velocity=0, time=10 if i == 0 else 0))
+    notes.append(mido.Message("note_on", note=36, velocity=100, time=0))  # a drum note: ignored
+    notes.append(mido.Message("note_off", note=36, velocity=0, time=10))
+    mid.tracks += [tempo, notes]
+    buf = io.BytesIO()
+    mid.save(file=buf)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("name", ["Sampler (MIDI)", None])
+def test_frets_on_fire_charts_without_part_names_read_as_guitar(name):
+    from termhero.formats.midifile import parse_midi
+
+    chart = parse_midi(_fof_midi(name))
+    assert sorted(d for i, d in chart.tracks) == ["expert", "hard", "medium"]
+    assert {i for i, d in chart.tracks} == {"guitar"}
+    assert [n.lane for n in chart.tracks[("guitar", "expert")]] == [0]
+
+
+def test_named_parts_disable_the_frets_on_fire_fallback():
+    from termhero.formats.midifile import parse_midi
+
+    chart = parse_midi(_fof_midi("PART BASS"))  # a modern chart: its parts are named
+    assert {i for i, d in chart.tracks} == {"bass"}
