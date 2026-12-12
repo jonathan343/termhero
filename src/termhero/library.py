@@ -48,10 +48,16 @@ def bundled_songs() -> list[SongEntry]:
     return sorted(entries, key=lambda e: e.path.name if e.path else "")
 
 
+def songs_home() -> Path:
+    """Where `termhero add` puts songs: ~/.termhero/songs, or songs/ under $TERMHERO_HOME."""
+    home = os.environ.get("TERMHERO_HOME")
+    return (Path(home).expanduser() if home else Path.home() / ".termhero") / "songs"
+
+
 def default_song_dirs() -> list[Path]:
     home = Path.home()
     candidates = [
-        home / ".termhero" / "songs",
+        songs_home(),
         home / "Clone Hero" / "Songs",
         home / "Documents" / "Clone Hero" / "Songs",
         home / ".clonehero" / "Songs",
@@ -181,7 +187,8 @@ def scan(paths: list[Path]) -> tuple[list[SongEntry], list[str]]:
             add_sng(root)
             continue
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames.sort()
+            # .adding-* folders are `termhero add` staging areas, which a crash could leave behind.
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith(".adding-"))
             d = Path(dirpath)
             lower = {f.lower(): f for f in filenames}
             if find_chart_file(lower) and d not in seen:
