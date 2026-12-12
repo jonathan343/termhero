@@ -462,3 +462,33 @@ def test_song_list_footer_falls_back_to_another_track_and_shortens():
     c = Canvas(40, 16)
     g.draw_song_select(c)
     assert any(r.strip() == "Best 98.2% · Guitar Expert" for r in screen(c))
+
+
+@pytest.mark.parametrize("width", [80, 40])
+def test_song_list_shows_built_in_and_demo_lengths(width):
+    g = make_game([])
+    g.term.size = (width, 24)
+    g.entries = [
+        SongEntry(Path("/songs/war"), "folder", "War of Freedom", "Sectoid", "Sectoid", 174_857, builtin=True),
+        SongEntry(None, "demo", "Pentatonic Panic", "termhero (generated demo)", length_ms=62_714),
+    ]
+    g.sel = 1  # the tag shows in lilac on rows that aren't highlighted
+    c = Canvas(width, 24)
+    g.draw_song_select(c)
+    rows = screen(c)
+    war = next(i for i, r in enumerate(rows) if "War of Freedom" in r)
+    demo = next(r for r in rows if "Pentatonic Panic" in r)
+    if width >= 60:
+        assert rows[war].rstrip().endswith("BUILT-IN  2:54") and demo.rstrip().endswith("DEMO  1:02")
+        assert c.fg[war][rows[war].index("BUILT-IN")] == LILAC
+    else:  # a narrow screen keeps just the length, leaving the title room
+        assert rows[war].split()[-4:] == ["War", "of", "Freedom", "2:54"] and demo.split()[-1] == "1:02"
+        assert "BUILT-IN" not in rows[war]
+
+
+def test_compact_footer_names_a_flawless_best():
+    g, _ = library_game(40, 16)
+    g.sel = 2
+    c = Canvas(40, 16)
+    g.draw_song_select(c)
+    assert any(r.strip() == "Flawless · Guitar Expert" for r in screen(c))

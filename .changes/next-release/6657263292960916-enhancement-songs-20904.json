@@ -1,0 +1,5 @@
+{
+  "type": "enhancement",
+  "category": "songs",
+  "description": "Show the length of the built-in songs and the demo in the song list, next to their tag."
+}

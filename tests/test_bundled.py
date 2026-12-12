@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from itertools import pairwise
 
+import miniaudio
+import pytest
+
 from termhero.library import BUNDLED_SONGS, bundled_songs, prepare
+from termhero.synth import SR, demo_length, demo_song
 
 
 def test_bundled_songs_are_found_in_order():
@@ -34,3 +38,13 @@ def test_every_bundled_song_carries_its_license():
     for folder in folders:
         text = " ".join((folder / "LICENSE").read_text().split())
         assert "Carlos Viola Iborra" in text and "Permission is hereby granted" in text
+
+
+def test_bundled_songs_list_their_real_length():
+    for song in bundled_songs():
+        audio = miniaudio.get_file_info(str(song.path / "song.ogg")).duration
+        assert song.length_ms == pytest.approx(audio * 1000, abs=500), song.name
+
+
+def test_the_demo_lists_its_real_length():
+    assert len(demo_song().backing) == int(demo_length() * SR)

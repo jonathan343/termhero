@@ -101,14 +101,22 @@ def _lead_note(midi: float, length: float, sustain: bool) -> np.ndarray:
     return (sig * decay * _env(n, 0.004, 0.04)).astype(np.float32)
 
 
+DEMO_BARS = (2, 32, 2)  # intro, melody, outro
+
+
+def demo_length(bpm: float = 140.0) -> float:
+    """Seconds of demo audio, without generating it: shown in the song list."""
+    return sum(DEMO_BARS) * 4 * 60.0 / bpm + 1.0
+
+
 def demo_song(bpm: float = 140.0, seed: int = 7) -> Song:
     rng = np.random.default_rng(seed)
     beat = 60.0 / bpm
     eighth = beat / 2
     bar = beat * 4
-    intro_bars, melody_bars, outro_bars = 2, 32, 2
+    intro_bars, melody_bars, outro_bars = DEMO_BARS
     total_bars = intro_bars + melody_bars + outro_bars
-    n = int((total_bars * bar + 1.0) * SR)
+    n = int(demo_length(bpm) * SR)
     backing = np.zeros(n, np.float32)
     lead = np.zeros(n, np.float32)
 
