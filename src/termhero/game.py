@@ -14,6 +14,7 @@ from .audio import Player
 from .chart import DIFFICULTIES, HIT, INSTRUMENTS, MISSED, OPEN_LANE, PENDING, Note, Song
 from .library import PreparedSong, SongEntry, load, prepare
 from .render import LOWER, Canvas, Color, Presenter
+from .settings import Settings
 from .term import PRESS, RELEASE, REPEAT, KeyEvent, Terminal
 
 LANE_KEYS = ["a", "s", "d", "f", "g", "space"]  # index 5 = open notes
@@ -89,8 +90,8 @@ class Game:
         demo: Callable[[], Song],
         song_dirs: list[str],
         scan_errors: list[str] | None = None,
-        offset_ms: float = 0.0,
-        lookahead: float = 1.6,
+        settings: Settings | None = None,
+        save_settings: Callable[[Settings], None] = lambda s: None,
         autoplay: bool = False,
         null_audio: bool = False,
     ) -> None:
@@ -100,8 +101,10 @@ class Game:
         self.entries = entries
         self.demo = demo
         self.song_dirs = song_dirs
-        self.user_offset = offset_ms / 1000
-        self.lookahead = lookahead
+        self.settings = settings or Settings()
+        self.save_settings = save_settings
+        self.user_offset = self.settings.offset_ms / 1000
+        self.lookahead = self.settings.speed
         self.autoplay = autoplay
         self.null_audio = null_audio
         self.kitty = term.kitty
@@ -115,7 +118,7 @@ class Game:
         self.message: tuple[str, Color, float] | None = None
         if scan_errors:
             self.message = (f"{len(scan_errors)} song(s) could not be read: {scan_errors[0]}", ERROR, time.perf_counter())
-        self.last_track = ("guitar", "expert")
+        self.last_track = (self.settings.instrument, self.settings.difficulty)
 
     # -- top level ------------------------------------------------------------
 
@@ -128,10 +131,27 @@ class Game:
                     continue
                 while True:
                     self.play(song)
+                    self.persist()  # after every song, so a crash later loses nothing
                     if self.menu(self.draw_results, self.results_key) == "back":
                         break
         except Quit:
             return
+        finally:
+            self.persist()
+
+    def persist(self) -> None:
+        current = Settings(
+            offset_ms=round(self.user_offset * 1000, 1),
+            speed=self.lookahead,
+            instrument=self.last_track[0],
+            difficulty=self.last_track[1],
+        )
+        if current != self.settings:
+            try:
+                self.save_settings(current)
+                self.settings = current
+            except OSError as e:
+                self.message = (f"could not save settings: {e}", ERROR, time.perf_counter())
 
     def open_song(self, entry: SongEntry) -> Song | None:
         if entry.kind == "demo":

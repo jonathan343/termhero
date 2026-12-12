@@ -96,3 +96,30 @@ def test_calibrate_applies_mean_error():
         release(g, "a", i + 0.1)
     press(g, "c", 9.0)
     assert g.user_offset == pytest.approx(0.025)
+
+
+def test_persist_saves_only_changes():
+    saved = []
+    g = make_game([Note(1.0, 0)])
+    g.save_settings = saved.append
+    g.persist()
+    assert saved == []  # nothing changed
+    g.set_offset(0.042)
+    g.lookahead = 2.0
+    g.last_track = ("keys", "medium")
+    g.persist()
+    assert len(saved) == 1
+    assert (saved[0].offset_ms, saved[0].speed, saved[0].instrument, saved[0].difficulty) == (42.0, 2.0, "keys", "medium")
+    g.persist()
+    assert len(saved) == 1
+
+
+def test_persist_reports_save_errors():
+    def fail(_):
+        raise OSError("read-only file system")
+
+    g = make_game([Note(1.0, 0)])
+    g.save_settings = fail
+    g.set_offset(0.01)
+    g.persist()
+    assert "read-only" in g.message[0]

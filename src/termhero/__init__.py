@@ -29,8 +29,8 @@ def main() -> None:
         help="song folders, .sng files, or directories of them "
         "(default: $TERMHERO_SONGS, ~/.termhero/songs, ~/Clone Hero/Songs, ~/Documents/Clone Hero/Songs)",
     )  # fmt: skip
-    parser.add_argument("--offset", type=float, default=0.0, help="audio offset in ms (positive = audio heard later)")
-    parser.add_argument("--speed", type=float, default=1.6, help="seconds a gem is on screen (lower = faster)")
+    parser.add_argument("--offset", type=float, help="audio offset in ms, positive = audio heard later (saved)")
+    parser.add_argument("--speed", type=float, help="seconds a gem is on screen, lower = faster (saved)")
     parser.add_argument("--no-kitty", action="store_true", help="force legacy tap-only input")
     parser.add_argument("--autoplay", action="store_true", help="hit every note automatically (debug)")
     parser.add_argument("--null-audio", action="store_true", help="silent null audio backend (debug)")
@@ -39,6 +39,7 @@ def main() -> None:
 
     from .game import Game
     from .library import SongEntry, default_song_dirs, scan
+    from .settings import Settings, settings_path
     from .synth import demo_song
     from .term import Terminal
 
@@ -53,6 +54,13 @@ def main() -> None:
     home = str(Path.home())
     shown = [str(d).replace(home, "~", 1) for d in dirs]
 
+    path = settings_path()
+    settings = Settings.load(path)
+    if args.offset is not None:
+        settings.offset_ms = args.offset
+    if args.speed is not None:
+        settings.speed = min(4.0, max(0.6, args.speed))
+
     with Terminal(use_kitty=not args.no_kitty) as term:
         Game(
             term,
@@ -60,8 +68,8 @@ def main() -> None:
             demo=demo_song,
             song_dirs=shown,
             scan_errors=errors,
-            offset_ms=args.offset,
-            lookahead=args.speed,
+            settings=settings,
+            save_settings=lambda s: s.save(path),
             autoplay=args.autoplay,
             null_audio=args.null_audio,
         ).run()
