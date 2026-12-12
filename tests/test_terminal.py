@@ -295,7 +295,9 @@ def test_version_flag(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
         termhero.main()
     assert exc.value.code == 0
-    assert capsys.readouterr().out.strip() == "termhero 0.1.0"
+    from importlib.metadata import version
+
+    assert capsys.readouterr().out.strip() == f"termhero {version('termhero')}"
 
 
 def _restore_with_signal(fd, written, monkeypatch, send):

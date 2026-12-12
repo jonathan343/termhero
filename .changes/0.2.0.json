@@ -1,0 +1,15 @@
+{
+  "schema-version": "0.2",
+  "changes": [
+    {
+      "type": "bugfix",
+      "category": "hud",
+      "description": "Fit the HUD's audio line in an 80-column terminal, and end any HUD value that doesn't fit with an ellipsis."
+    },
+    {
+      "type": "enhancement",
+      "category": "ui",
+      "description": "Give every screen a new look: plum-black backgrounds that read the same in light and dark terminal themes, a block-letter logo, a numbered song list, a big score, a streak meter and a regrouped HUD. Gameplay and controls are unchanged."
+    }
+  ]
+}
