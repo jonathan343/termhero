@@ -40,6 +40,11 @@ class Note:
         self.sustain_end_state = ""
 
 
+MAX_RESOLUTION = 1 << 16  # ticks per quarter note; real charts use 192 or 480
+MAX_BEAT_LINES = 100_000  # hours of beats; stops a hostile end tick from exhausting memory
+MAX_OFFSET = 60.0  # seconds of chart offset/delay accepted
+
+
 class TempoMap:
     """Converts ticks to seconds given tempo changes (microseconds per quarter note)."""
 
@@ -49,6 +54,8 @@ class TempoMap:
         tempos: list[tuple[int, float]],
         time_sigs: list[tuple[int, int, int]] | None = None,
     ) -> None:
+        if not 0 < resolution <= MAX_RESOLUTION:
+            raise ValueError(f"invalid chart resolution {resolution}")
         self.resolution = resolution
         by_tick: dict[int, float] = {}
         for tick, us in sorted(tempos):
@@ -62,7 +69,8 @@ class TempoMap:
         for i in range(1, len(self.ticks)):
             self.secs.append(self.secs[-1] + (self.ticks[i] - self.ticks[i - 1]) * self.us[i - 1] / 1e6 / resolution)
         # (tick, numerator, denominator exponent); default 4/4.
-        sigs = {t: (n, d) for t, n, d in sorted(time_sigs or []) if n > 0}
+        # Denominator exponent 0..6 covers x/1 .. x/64; anything else is junk.
+        sigs = {t: (n, d) for t, n, d in sorted(time_sigs or []) if 0 < n <= 64 and 0 <= d <= 6}
         sigs.setdefault(0, (4, 2))
         self.time_sigs = [(t, *sigs[t]) for t in sorted(sigs)]
 
@@ -78,7 +86,7 @@ class TempoMap:
             step = self.resolution * 4 / (2**exp)
             k = 0
             tick = float(start)
-            while tick < stop:
+            while tick < stop and len(lines) < MAX_BEAT_LINES:
                 lines.append((self.seconds(tick), k % num == 0))
                 tick += step
                 k += 1

@@ -87,3 +87,53 @@ def test_oversized_song_ini_is_skipped(tmp_path):
     (d / "song.ini").write_bytes(b"[song]\nname = big\n" + b";" * (2 << 20))
     entries, errors = scan([tmp_path])
     assert entries[0].name == "song" and "too large" in errors[0]
+
+
+# -- resource limits when loading -------------------------------------------------
+
+import numpy as np  # noqa: E402
+
+from termhero import library  # noqa: E402
+from termhero.chart import MAX_BEAT_LINES, TempoMap  # noqa: E402
+from termhero.formats.chartfile import parse_chart  # noqa: E402
+
+
+@pytest.mark.parametrize("res", ["-192", "0", "999999999"])
+def test_invalid_resolution_is_rejected(res):
+    with pytest.raises(ValueError, match="resolution"):
+        parse_chart(f"[Song]\n{{\n Resolution = {res}\n}}\n[ExpertSingle]\n{{\n 192 = N 0 0\n}}\n")
+
+
+def test_junk_time_signature_is_ignored():
+    tm = TempoMap(192, [], [(0, 4, 32), (0, -3, 2)])
+    assert tm.time_sigs == [(0, 4, 2)]
+    assert len(tm.beat_lines(192 * 8)) == 8
+
+
+def test_beat_lines_are_capped():
+    assert len(TempoMap(192, []).beat_lines(10**15)) == MAX_BEAT_LINES
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-1e9"])
+def test_non_finite_or_absurd_chart_offset_is_ignored(value):
+    parsed = parse_chart(f"[Song]\n{{\n Offset = {value}\n}}\n[ExpertSingle]\n{{\n 0 = N 0 0\n}}\n")
+    assert parsed.offset == 0.0
+
+
+def test_non_finite_ini_delay_is_ignored(tmp_path):
+    s = helpers.song()
+    d = helpers.write_folder(tmp_path / "s", s, stems="wav", ini_extra="delay = nan\n")
+    (entry,), _ = scan([d])
+    assert library.prepare(entry).chart.offset == 0.0
+
+
+def test_absurd_sample_rate_is_rejected():
+    tiny = helpers.wav_bytes(np.zeros((10, 2), np.float32), 1)  # 10 frames claiming 1 Hz
+    with pytest.raises(ValueError, match="sample rate"):
+        library._decode(tiny, 48000)
+
+
+def test_overlong_audio_is_rejected(monkeypatch):
+    monkeypatch.setattr(library, "MAX_AUDIO_SECONDS", 1)
+    with pytest.raises(ValueError, match="longer than"):
+        library._decode(helpers.wav_bytes(np.zeros((8000 * 2, 2), np.float32), 8000), None)

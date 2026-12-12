@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from .chart import INSTRUMENTS, Note, ParsedChart, Song
+from .chart import INSTRUMENTS, MAX_OFFSET, Note, ParsedChart, Song
 from .formats import strip_tags
 from .formats.chartfile import parse_chart
 from .formats.ini import ini_float, parse_ini
@@ -209,13 +209,31 @@ def prepare(entry: SongEntry) -> PreparedSong:
         chart = parse_chart(data)
     # song.ini `delay` (ms) and .chart `Offset` (s): positive = notes later relative to audio.
     chart.offset += ini_float(source.metadata, "delay") / 1000
+    chart.offset = max(-MAX_OFFSET, min(MAX_OFFSET, chart.offset))
     if not chart.tracks:
         raise ValueError("chart has no 5-fret guitar, bass, rhythm or keys parts")
     return PreparedSong(entry, source, chart)
 
 
+MIN_RATE, MAX_RATE = 8_000, 192_000
+MAX_AUDIO_SECONDS = 30 * 60
+MAX_CHANNELS = 8
+
+
+def _check_audio(data: bytes) -> None:
+    """Refuse audio whose header would make decoding or resampling allocate absurd amounts."""
+    info = sf.info(io.BytesIO(data))
+    if not MIN_RATE <= info.samplerate <= MAX_RATE:
+        raise ValueError(f"unsupported sample rate {info.samplerate} Hz")
+    if info.channels > MAX_CHANNELS:
+        raise ValueError(f"too many audio channels ({info.channels})")
+    if info.frames > MAX_AUDIO_SECONDS * info.samplerate:
+        raise ValueError(f"audio is longer than {MAX_AUDIO_SECONDS / 60:g} minutes")
+
+
 def _read_audio(data: bytes) -> tuple[np.ndarray, int]:
     try:
+        _check_audio(data)
         return sf.read(io.BytesIO(data), dtype="float32", always_2d=True)
     except sf.LibsndfileError:
         # Some chart audio has bad Ogg page granules that libsndfile rejects; fix and retry.
@@ -224,6 +242,7 @@ def _read_audio(data: bytes) -> tuple[np.ndarray, int]:
         fixed, changed = repair_opus_granules(data)
         if not changed:
             raise
+        _check_audio(fixed)
         return sf.read(io.BytesIO(fixed), dtype="float32", always_2d=True)
 
 
