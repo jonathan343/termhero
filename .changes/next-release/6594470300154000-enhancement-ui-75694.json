@@ -1,0 +1,5 @@
+{
+  "type": "enhancement",
+  "category": "ui",
+  "description": "Calm the play screen: the HUD now shows the score, accuracy, streak and an early/late marker. Offset and speed appear briefly when you change them, and pressing I during a song shows timing, input and audio details. The song list drops its settings line and only warns about tap-only input when it applies."
+}

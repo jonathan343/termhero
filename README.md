@@ -53,8 +53,8 @@ notes as they cross the line at the bottom of the highway.
 
 - macOS or Linux. Windows isn't supported yet.
 - Python 3.11 or newer. `uvx` installs one for you if needed.
-- A terminal with true color, 80 × 24 or larger to see the full HUD (the
-  highway alone fits in 40 × 16).
+- A terminal with true color, 80 × 24 or larger for the full HUD. A compact
+  layout fits in 40 × 16.
 - For held notes, a terminal that supports the
   [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
   such as kitty, Ghostty, WezTerm, foot or Alacritty. In other terminals, such
@@ -70,6 +70,7 @@ notes as they cross the line at the bottom of the highway.
 | `-` / `=` | audio offset −/+ 5 ms |
 | `c` | calibrate: shift the offset by your average timing error |
 | `[` / `]`, or `↑` / `↓` during a song | note speed |
+| `i` during a song | show or hide timing, input and audio details |
 | `/` | search the song list |
 | `a` on the song list | add songs (or drop a file onto the terminal) |
 | `q` | end the song, go back, or quit |
@@ -83,7 +84,10 @@ Hit a note within 35 ms of the beat for a PERFECT, 70 ms for a GREAT and
 Every audio setup adds some delay, and Bluetooth headphones can add 150 ms or
 more. If notes feel early or late, play about 20 notes and press `c`: termhero
 moves the offset by your average error. You can also fine-tune it with `-` and
-`=`. The HUD shows your error for each note and a histogram of recent hits.
+`=`. Look below the frets for each hit's timing. The early/late marker on
+the full HUD shows your average over the last 30 hits or since calibration.
+Changes to offset and speed appear briefly. Press `i` to keep both visible
+and see the timing statistics.
 
 ## Adding songs
 
