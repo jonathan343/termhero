@@ -239,13 +239,15 @@ class Terminal:
             finally:
                 self._restore_mode()  # whatever happened above, leave raw mode
         finally:
-            if blocked is not None:
-                self._take_pending_signals(blocked)
-            self._restore_signal_handlers()
-            if blocked is not None:
-                # Anything else that arrived (e.g. SIGINT) is delivered now, after restoring.
-                signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
-            self._defer = False
+            try:
+                if blocked is not None:
+                    # Unblock while our handlers are still installed: a signal that arrived meanwhile is
+                    # delivered to them before this returns, and they defer it. Signals the caller was
+                    # already blocking stay blocked and pending for the caller.
+                    signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
+            finally:
+                self._restore_signal_handlers()
+                self._defer = False
         if self.restore_error:
             sys.stderr.write(f"termhero: {self.restore_error}\n")
         sig, self._deferred_signal = self._deferred_signal, None
@@ -271,21 +273,10 @@ class Terminal:
                 return
         self.restore_error = "couldn't restore terminal settings (interrupted); run `reset` if input looks wrong"
 
-    def _take_pending_signals(self, blocked_before: set[int]) -> None:
-        """Consume SIGTERM/SIGHUP that arrived while blocked; _restore turns them into an exit.
-
-        Only signals whose handler is ours and that the caller wasn't already blocking:
-        anything else stays pending for its owner."""
-        try:
-            for sig in (*self._EXIT_SIGNALS, signal.SIGINT):
-                if sig in self._old_handlers and sig not in blocked_before and sig in signal.sigpending():
-                    signal.sigwait({sig})  # returns at once: the signal is already pending
-                    self._deferred_signal = self._deferred_signal or sig
-        except (AttributeError, OSError):
-            pass
-
     def _block_signals(self):
-        """Block SIGTERM/SIGHUP/SIGINT while restoring; returns the previous mask."""
+        """Block SIGTERM/SIGHUP/SIGINT in this thread while restoring, so they can't interrupt the
+        terminal calls; returns the previous mask. In a process with other threads (the audio
+        thread, numpy's) a signal may instead go to one of them, and the handler defers it then."""
         try:
             return signal.pthread_sigmask(signal.SIG_BLOCK, {*self._EXIT_SIGNALS, signal.SIGINT})
         except (AttributeError, ValueError, OSError):

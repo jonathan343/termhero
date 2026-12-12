@@ -69,6 +69,8 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["tests"]
 testpaths = ["tests"]
+# Print every thread's traceback if a test hangs.
+faulthandler_timeout = 60
 
 [tool.ruff]
 line-length = 120

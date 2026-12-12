@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import signal
 import termios
+import threading
 
 import pytest
 
@@ -233,7 +234,8 @@ def test_callers_blocked_pending_signal_is_left_alone(pty):
     old = signal.signal(signal.SIGTERM, lambda s, f: seen.append(s))  # the caller's handler
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     try:
-        os.kill(os.getpid(), signal.SIGTERM)
+        # Aimed at this thread so it stays pending here rather than going to another thread.
+        signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
         with term.Terminal(fd=fd):
             pass
         assert signal.SIGTERM in signal.sigpending()  # still the caller's to handle
@@ -293,3 +295,52 @@ def test_version_flag(monkeypatch, capsys):
         termhero.main()
     assert exc.value.code == 0
     assert capsys.readouterr().out.strip() == "termhero 0.1.0"
+
+
+def _restore_with_signal(fd, written, monkeypatch, send):
+    """Run Terminal's teardown, calling send() right after the kitty pop."""
+
+    def write_and_signal(s):
+        written.append(s)
+        if s == "\x1b[<u":
+            send()
+
+    monkeypatch.setattr(term, "_write", write_and_signal)
+    t = term.Terminal(fd=fd)
+    t.__enter__()
+    t.kitty = True
+    with pytest.raises(SystemExit) as exc:
+        t.__exit__(None, None, None)
+    return exc.value.code
+
+
+def test_signal_held_pending_during_restore_exits_after_it(pty, monkeypatch):
+    fd, written = pty
+    before = attrs(fd)
+    code = _restore_with_signal(
+        fd, written, monkeypatch, lambda: signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+    )
+    assert code == 128 + signal.SIGTERM
+    assert attrs(fd) == before
+    assert written[-1].endswith("\x1b[?1049l")
+    assert signal.SIGTERM not in signal.sigpending()
+    assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+
+
+def test_signal_taken_by_another_thread_during_restore_exits_after_it(pty, monkeypatch):
+    # The game has other threads (audio, numpy's): a signal sent to the process while this thread
+    # blocks it goes to one of them. That used to hang on Linux.
+    fd, written = pty
+    before = attrs(fd)
+    stop = threading.Event()
+    other = threading.Thread(target=stop.wait, daemon=True)
+    other.start()
+    try:
+        code = _restore_with_signal(fd, written, monkeypatch, lambda: os.kill(os.getpid(), signal.SIGTERM))
+    finally:
+        stop.set()
+        other.join()
+    assert code == 128 + signal.SIGTERM
+    assert attrs(fd) == before
+    assert written[-1].endswith("\x1b[?1049l")
+    assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
