@@ -173,3 +173,96 @@ def test_failed_kitty_push_is_not_popped(pty, monkeypatch):
         with term.Terminal(fd=fd, alt_screen=False):
             pass
     assert "\x1b[<u" not in written
+
+
+def test_sigint_during_restore_still_leaves_raw_mode(pty, monkeypatch):
+    fd, written = pty
+    before = attrs(fd)
+
+    def write_and_interrupt(s):
+        written.append(s)
+        if s == "\x1b[<u":
+            os.kill(os.getpid(), signal.SIGINT)
+
+    monkeypatch.setattr(term, "_write", write_and_interrupt)
+    t = term.Terminal(fd=fd)
+    t.__enter__()
+    t.kitty = True
+    with pytest.raises(KeyboardInterrupt):  # delivered once restoring is done
+        t.__exit__(None, None, None)
+    assert attrs(fd) == before
+    assert written[-1].endswith("\x1b[?1049l")
+
+
+def test_unexpected_error_in_restore_writes_still_leaves_raw_mode(pty, monkeypatch):
+    fd, _ = pty
+    before = attrs(fd)
+    t = term.Terminal(fd=fd)
+    t.__enter__()
+
+    def broken(s):
+        raise RuntimeError("stdout wrapper exploded")
+
+    monkeypatch.setattr(term, "_write", broken)
+    with pytest.raises(RuntimeError):
+        t.__exit__(None, None, None)
+    assert attrs(fd) == before
+
+
+def test_signal_during_setup_finishes_setup_then_restores(pty, monkeypatch):
+    fd, written = pty
+    before = attrs(fd)
+
+    def probe_and_signal(self, timeout=0.5):
+        os.kill(os.getpid(), signal.SIGTERM)  # arrives mid-setup
+        return True
+
+    monkeypatch.setattr(term.Input, "probe_kitty", probe_and_signal)
+    with pytest.raises(SystemExit) as exc:
+        with term.Terminal(fd=fd):
+            pytest.fail("the body must not run")
+    assert exc.value.code == 128 + signal.SIGTERM
+    assert attrs(fd) == before
+    assert f"\x1b[>{term.KITTY_FLAGS}u" in written and "\x1b[<u" in written  # push matched by pop
+    assert written[-1].endswith("\x1b[?1049l")
+
+
+def test_callers_blocked_pending_signal_is_left_alone(pty):
+    fd, _ = pty
+    seen = []
+    old = signal.signal(signal.SIGTERM, lambda s, f: seen.append(s))  # the caller's handler
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    try:
+        os.kill(os.getpid(), signal.SIGTERM)
+        with term.Terminal(fd=fd):
+            pass
+        assert signal.SIGTERM in signal.sigpending()  # still the caller's to handle
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)  # delivers it to the caller's handler
+        signal.signal(signal.SIGTERM, old)
+    assert seen == [signal.SIGTERM]
+
+
+def test_failed_alt_screen_switch_is_not_undone(pty, monkeypatch):
+    fd, written = pty
+
+    def write(s):
+        if s.startswith("\x1b[?1049h"):
+            raise OSError("write failed")
+        written.append(s)
+
+    monkeypatch.setattr(term, "_write", write)
+    with pytest.raises(OSError):
+        with term.Terminal(fd=fd):
+            pass
+    assert not any("?1049l" in w for w in written)
+
+
+def test_usage_errors_strip_control_characters(monkeypatch, capsys):
+    import termhero
+
+    monkeypatch.setattr("sys.argv", ["termhero", "-song\x1b[2J.sng"])
+    with pytest.raises(SystemExit):
+        termhero.main()
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "-song?[2J.sng" in err

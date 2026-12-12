@@ -12,7 +12,7 @@ from pathlib import Path
 def main() -> None:
     argv = sys.argv[1:]
     if argv[:1] == ["keytest"]:
-        kt = argparse.ArgumentParser(prog="termhero keytest", description="Show raw key events from your terminal.")
+        kt = _Parser(prog="termhero keytest", description="Show raw key events from your terminal.")
         kt.add_argument("--no-kitty", action="store_true", help="don't enable the kitty keyboard protocol")
         args = kt.parse_args(argv[1:])
         _require_tty()
@@ -21,7 +21,7 @@ def main() -> None:
         keytest(use_kitty=not args.no_kitty)
         return
 
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="termhero",
         description="Terminal rhythm game. Plays Clone Hero songs (folders or .sng) and a built-in demo.",
         epilog="Other commands: `termhero keytest` shows which key events your terminal reports.",
@@ -87,6 +87,15 @@ def main() -> None:
         game.run()
     if game.save_error:
         print(f"termhero: {game.save_error}", file=sys.stderr)
+
+
+class _Parser(argparse.ArgumentParser):
+    """Usage errors quote arguments, which can be downloaded file names: strip control characters."""
+
+    def error(self, message: str):  # type: ignore[override]
+        from .render import printable
+
+        super().error(printable(message))
 
 
 def _require_tty() -> None:
