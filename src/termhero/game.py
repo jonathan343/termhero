@@ -52,6 +52,11 @@ def mix(a: tuple[int, int, int], b: tuple[int, int, int], k: float) -> tuple[int
     return tuple(int(a[i] + (b[i] - a[i]) * k) for i in range(3))  # type: ignore[return-value]
 
 
+def format_score(score: float) -> str:
+    """Round (not truncate): sustain points accumulate as floats, so 190 may be 189.9999999."""
+    return f"{round(score):,}"
+
+
 def mmss(seconds: float) -> str:
     s = int(max(0, seconds))
     return f"{s // 60}:{s % 60:02d}"
@@ -386,12 +391,12 @@ class Game:
 
     def play(self, song: Song) -> str:
         self.song = song
-        self.duration = song.duration  # constant per song; computed once, not every frame
         notes = song.notes
         for n in notes:
             n.reset()
             if 0 < n.dur < MIN_SUSTAIN:
                 n.dur = 0.0
+        self.duration = song.duration  # after normalising sustains; constant from here on
         self.note_times = [n.time for n in notes]
         self.max_dur = max((n.dur for n in notes), default=0.0)
         self.beat_times = [t for t, _ in song.beat_lines]
@@ -402,7 +407,7 @@ class Game:
         self.last_press = [-1.0] * 6  # perf_counter of last press, for legacy debounce + flash
         self.last_hit = [-1.0] * 6
         self.judgment: tuple[str, Color, float, float] | None = None  # text, color, err, perf time
-        self.frame_now = -1e9
+        self.clock_floor = -1e9  # song time never goes below this, for frames and key events
 
         try:
             self.player = Player(song.backing, song.lead, song.sample_rate, null_backend=self.null_audio)
@@ -429,8 +434,7 @@ class Game:
                 t = time.perf_counter()
                 if t < next_frame:
                     continue
-                # Never draw backwards, e.g. when the clock re-syncs after an audio stall.
-                now = self.frame_now = max(self.player.song_time(t), self.frame_now)
+                now = self.song_time(t)
                 if self.player.started:
                     self.update(now)
                     if now > self.duration + 0.5:
@@ -469,13 +473,15 @@ class Game:
                 self.last_press[lane] = ev.t
                 self.held.add(lane)
                 if self.player.started and not self.autoplay:
-                    t = self.player.song_time(ev.t)
-                    self.expire(t)  # notes missed before this press count first
+                    t = self.song_time(ev.t)
+                    self.advance(t)  # everything before this press is settled first
                     self.judge(lane, t)
             elif ev.kind == RELEASE:
                 self.held.discard(lane)
-                if not self.autoplay:
-                    self.release(lane, self.player.song_time(ev.t))
+                if self.player.started and not self.autoplay:
+                    t = self.song_time(ev.t)
+                    self.advance(t)
+                    self.release(lane, t)
             return None
         if ev.kind in (PRESS, REPEAT):
             if key == "c" and ev.kind == PRESS:
@@ -489,6 +495,13 @@ class Game:
             else:
                 self.adjust_settings(key)
         return None
+
+    def song_time(self, perf: float) -> float:
+        """Monotonic song time: after the clock re-syncs (e.g. an audio stall) it can step back
+        slightly; never judge or draw earlier than anything already settled."""
+        assert self.player is not None
+        self.clock_floor = max(self.player.song_time(perf), self.clock_floor)
+        return self.clock_floor
 
     def judge(self, lane: int, t: float) -> None:
         notes = self.song.notes
@@ -558,15 +571,37 @@ class Game:
         self.stats.sustains_done += 1
         self.stats.score += 50 * self.stats.multiplier
 
-    def expire(self, now: float) -> None:
-        """Mark every pending note whose hit window has closed by `now` as missed."""
+    def advance(self, t: float) -> None:
+        """Settle everything that happens before song time t, in time order.
+
+        Misses (a note's window closing) and sustain completions both change
+        the streak or multiplier, so they are applied one at a time, earliest
+        first, with held sustains scored up to each one before it happens.
+        """
         notes = self.song.notes
-        i = self.first_pending
-        while i < len(notes) and notes[i].time < now - OK:
-            if notes[i].state == PENDING:
-                self.miss(notes[i])
-            i += 1
-        self.first_pending = i
+        while True:
+            while self.first_pending < len(notes) and notes[self.first_pending].state != PENDING:
+                self.first_pending += 1
+            miss_note = notes[self.first_pending] if self.first_pending < len(notes) else None
+            miss_at = miss_note.time + OK if miss_note else math.inf
+            holding = [s for s in self.sustains if s.holding]
+            ending = min(holding, key=lambda s: s.time + s.dur, default=None)
+            end_at = ending.time + ending.dur if ending else math.inf
+            if end_at <= t and end_at <= miss_at:
+                for s in holding:
+                    self.score_sustain(s, end_at)
+                self.complete_sustain(ending)
+            elif miss_at < t:
+                for s in holding:
+                    self.score_sustain(s, miss_at)
+                self.miss(miss_note)
+                self.first_pending += 1
+            else:
+                break
+        for s in self.sustains:
+            if s.holding:
+                self.score_sustain(s, t)
+        self.sustains = [s for s in self.sustains if s.holding]
 
     def update(self, now: float) -> None:
         notes = self.song.notes
@@ -578,17 +613,7 @@ class Game:
                 if n.state == PENDING:
                     self.hit(n, now - n.time)
                     self.last_press[n.lane] = time.perf_counter()
-        self.expire(now)
-        still = []
-        for n in self.sustains:
-            if not n.holding:
-                continue
-            self.score_sustain(n, now)
-            if now >= n.time + n.dur:
-                self.complete_sustain(n)
-            else:
-                still.append(n)
-        self.sustains = still
+        self.advance(now)
 
     # -- drawing --------------------------------------------------------------
 
@@ -759,7 +784,7 @@ class Game:
         line("", song.artist, DIM)
         line("track", song.track_label)
         line("time", f"{mmss(now)} / {mmss(self.duration)}")
-        line("score", f"{int(s.score):,}", (255, 255, 255))
+        line("score", format_score(s.score), (255, 255, 255))
         line("streak", f"{s.streak} (best {s.best_streak})  x{s.multiplier}")
         line("notes", f"{judged}/{total}  acc {acc:.1f}%")
         line("judged", f"P{s.counts['PERFECT']} G{s.counts['GREAT']} O{s.counts['OK']} X{s.counts['MISS']} ghost {s.ghosts}")
@@ -811,7 +836,7 @@ class Game:
         acc = s.hits / judged * 100 if judged else 0.0
         self._center(c, y, "RESULTS", ACCENT, bold=True)
         self._center(c, y + 1, f"{self.song.title} · {self.song.track_label}", DIM)
-        self._center(c, y + 3, f"score {int(s.score):,}", (255, 255, 255), bold=True)
+        self._center(c, y + 3, f"score {format_score(s.score)}", (255, 255, 255), bold=True)
         self._center(c, y + 4, f"accuracy {acc:.1f}%   best streak {s.best_streak}")
         self._center(c, y + 5, f"perfect {s.counts['PERFECT']}   great {s.counts['GREAT']}   ok {s.counts['OK']}   miss {s.counts['MISS']}   ghost {s.ghosts}")
         self._center(c, y + 6, f"sustains held {s.sustains_done}   dropped {s.sustains_dropped}")

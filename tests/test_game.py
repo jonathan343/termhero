@@ -33,6 +33,7 @@ def make_game(notes, kitty=True):
     g.last_press = [-1.0] * 6
     g.last_hit = [-1.0] * 6
     g.judgment = None
+    g.clock_floor = -1e9
     g.player = FakePlayer()
     return g
 
@@ -192,3 +193,91 @@ def test_audio_start_failure_returns_to_song_list(monkeypatch):
     assert g.play(g.song) == "error"
     assert closed == [True] and g.player is None
     assert "no output device" in g.message[0]
+
+
+def _score_with_update_at(update_at, events):
+    """Run the same events with one extra frame update at `update_at` (None = no extra frame)."""
+    # 8 taps, then the sustain head is hit 9 and the note at 2.005 is hit 10 (multiplier x2).
+    notes = [Note(0.1 * i, 0) for i in range(8)] + [Note(1.0, 1, dur=1.0), Note(2.005, 2)]
+    g = make_game(notes)
+    for i in range(8):
+        press(g, "a", 0.1 * i)
+    for kind, key, t in events:
+        if update_at is not None and t > update_at:
+            g.update(update_at)
+            update_at = None
+        (press if kind == "press" else release)(g, key, t)
+    g.update(3.0)
+    return g.stats
+
+
+def test_sustain_bonus_does_not_depend_on_frame_placement():
+    # Sustain ends at 2.000 while held; the tenth hit (raising the multiplier) comes at 2.005.
+    events = [("press", "s", 1.0), ("press", "d", 2.005), ("release", "s", 2.3)]
+    a = _score_with_update_at(2.000, events)
+    b = _score_with_update_at(2.010, events)
+    c = _score_with_update_at(None, events)
+    assert a.score == pytest.approx(b.score) == pytest.approx(c.score)
+    # Sustain completed at x1 before the multiplier rose: 8*100 + 100 + 40*1.0 + 50 + 70*2 (GREAT at x2).
+    assert a.score == pytest.approx(800 + 100 + 40 + 50 + 100 * 2)
+
+
+def test_release_settles_overdue_misses_first():
+    notes = [Note(0.1 * i, 0) for i in range(10)] + [Note(1.0, 1, dur=1.0), Note(1.85, 3)]
+    def run(update_before_release):
+        g = make_game(list(Note(n.time, n.lane, n.dur) for n in notes))
+        for i in range(10):
+            press(g, "a", 0.1 * i)
+        press(g, "s", 1.0)
+        if update_before_release:
+            g.update(1.99)
+        release(g, "s", 2.001)  # inside the grace window; the note at 1.85 was missed at 1.95
+        g.update(3.0)
+        return g.stats.score
+
+    assert run(True) == pytest.approx(run(False))
+
+
+def test_key_events_never_judge_earlier_than_settled_time():
+    g = make_game([Note(1.0, 0), Note(2.0, 1)])
+    g.update(g.song_time(1.2))  # frame at 1.2: the note at 1.0 is missed
+    g.player.song_time = lambda t=None: 1.09  # clock steps back after re-syncing
+    press(g, "a", 99.0)
+    assert g.song.notes[0].state == MISSED  # not resurrected as a hit
+    assert g.stats.ghosts == 1
+
+
+def test_duration_is_cached_after_short_sustains_become_taps(monkeypatch):
+    import termhero.game as game_module
+
+    class NullPlayer:
+        started = False
+        user_offset = 0.0
+
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("stop after setup")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(game_module, "Player", NullPlayer)
+    g = make_game([Note(3.0, 0, dur=0.1)])  # 0.1 s "sustain" becomes a tap
+    g.player = None
+    g.play(g.song)
+    first = g.duration
+    g.play(g.song)
+    assert first == g.duration == pytest.approx(4.0)
+
+
+def test_displayed_score_rounds_float_drift():
+    from termhero.game import format_score
+
+    g = make_game([Note(1.0, 0, dur=1.0)])
+    press(g, "a", 1.0)
+    for k in range(1, 61):
+        g.update(1.0 + k / 60)
+    assert format_score(g.stats.score) == "190"
+    assert format_score(189.9999999999999) == "190" and format_score(12345.4) == "12,345"

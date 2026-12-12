@@ -42,7 +42,10 @@ class SongClock:
     def on_callback(self, t: float, start: int, frames: int) -> None:
         """Called from the audio thread when the device asks for frames [start, start+frames)."""
         period = frames / self.sr
-        if self._last_t is not None and t - self._last_t > max(STALL_SECONDS, 5 * period):
+        # Judge the gap by the period the device was running at before it, not the incoming
+        # callback's size: a device can resume with a much larger buffer.
+        expected = self.period or period
+        if self._last_t is not None and t - self._last_t > max(STALL_SECONDS, 5 * expected):
             self._samples.clear()  # the old wall-clock mapping no longer holds
         self._last_t = t
         self.period = period

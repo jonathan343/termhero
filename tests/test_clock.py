@@ -54,3 +54,11 @@ def test_not_started_until_after_priming():
     assert not c.started
     feed(c, 0.03, 3 * FRAMES, 1)
     assert c.started
+
+
+def test_stall_detected_when_device_resumes_with_a_bigger_buffer():
+    c = SongClock(SR, latency=0.0)
+    t, pos = feed(c, 100.0, 0, 50)
+    # 300 ms gap, then a 100 ms callback: the gap is judged against the old 10 ms period.
+    c.on_callback(t + 0.3, pos, 4800)
+    assert c.song_time(t + 0.3) == pytest.approx(pos / SR, abs=1e-6)
