@@ -63,6 +63,7 @@ test = [
 dev = [
     {include-group = "lint"},
     {include-group = "test"},
+    "jmeslog>=0.2.0",
 ]
 
 [tool.pytest.ini_options]

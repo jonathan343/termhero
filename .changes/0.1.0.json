@@ -1,0 +1,30 @@
+{
+  "schema-version": "0.2",
+  "changes": [
+    {
+      "type": "feature",
+      "category": "gameplay",
+      "description": "Play guitar songs in the terminal on a five-lane highway with the A S D F G keys and space for open notes. Held notes use key releases through the kitty keyboard protocol, with a tap-only fallback for other terminals."
+    },
+    {
+      "type": "feature",
+      "category": "songs",
+      "description": "Include three songs by Sectoid (War of Freedom, Escape from Chaosland and Metal Madness), each charted from Easy to Expert."
+    },
+    {
+      "type": "feature",
+      "category": "songs",
+      "description": "Play Clone Hero songs from folders and .sng packages, with .chart and .mid charts for Guitar, Bass, Rhythm, Guitar Co-op and Keys, and original Frets on Fire songs. Clone Hero libraries in the usual locations are found automatically."
+    },
+    {
+      "type": "feature",
+      "category": "audio",
+      "description": "Keep notes in sync with an audio-driven song clock, calibrate the audio offset from your own timing with the c key, and mute the guitar when you miss."
+    },
+    {
+      "type": "feature",
+      "category": "settings",
+      "description": "Save the audio offset, note speed and last instrument and difficulty between runs."
+    }
+  ]
+}
