@@ -40,7 +40,7 @@ def make_game(notes, kitty=True):
 
 
 def press(g, key, t):
-    g.handle(KeyEvent(key, PRESS, t))
+    return g.handle(KeyEvent(key, PRESS, t))
 
 
 def release(g, key, t):
@@ -453,7 +453,7 @@ def test_default_hud_has_one_judgment_and_no_diagnostics(monkeypatch):
     assert rows[7][41:] == "▄█  █▀█ █▀█"  # 100 in the block type
     assert rows[12][41:].split() == ["STREAK", "1", "▐" * 10, "×1"]
     assert rows[17].index("◆") > rows[17].index("┼")
-    assert rows[22].split() == ["PERFECT", "25", "ms", "late", "I", "details", "Q", "end", "song"]
+    assert rows[22].split() == ["PERFECT", "25", "ms", "late", "I", "details", "Esc", "pause"]
     assert screen.count("PERFECT") == 1
     for label in (
         "SYSTEM",

@@ -273,6 +273,8 @@ class Game:
                     result = self.play(song)
                     if result == "error":
                         break  # back to the song list, which shows the error
+                    if result == "restart":
+                        continue  # from the pause menu: straight back in, nothing recorded
                     self.record_run(result)
                     self.persist()  # after every song, so a crash later loses nothing
                     self.open_results()
@@ -828,6 +830,8 @@ class Game:
         self.last_hit = [-1.0] * 6
         self.judgment: tuple[str, Color, float, float] | None = None  # text, color, err, perf time
         self.clock_floor = -1e9  # song time never goes below this, for frames and key events
+        self.paused_at: float | None = None  # song time the song stopped at, while paused
+        self.resume_at: float | None = None  # perf time the count-in ends, once it has started
 
     def play(self, song: Song) -> str:
         self.setup_song(song)
@@ -860,14 +864,21 @@ class Game:
                 t = time.perf_counter()
                 if t < next_frame:
                     continue
-                now = self.song_time(t)
-                if self.player.started:
-                    self.update(now)
-                    if now > self.duration + 0.5:
-                        return "done"
+                if self.resume_at is not None and t >= self.resume_at:
+                    self.resume()
+                if self.paused_at is not None:
+                    now = self.paused_at  # nothing moves while paused
+                else:
+                    now = self.song_time(t)
+                    if self.player.started:
+                        self.update(now)
+                        if now > self.duration + 0.5:
+                            return "done"
                 w, h = self.term.size
                 c = Canvas(w, h, INK)
                 self.draw_play(c, now)
+                if self.paused_at is not None:
+                    self.draw_pause(c, t)
                 self.presenter.present(c)
                 dt = t - last_frame
                 last_frame = t
@@ -887,10 +898,13 @@ class Game:
         key = ev.key.lower() if len(ev.key) == 1 else ev.key
         if ev.kind == PRESS and key == "ctrl+c":
             raise Quit
-        if ev.kind == PRESS and key in ("q", "escape"):
-            return "quit"
         # Modifiers don't matter for frets: pressing Ctrl mid-hold must not lose the release.
         base = key.split("+")[-1] if "+" in key else key
+        if self.paused_at is not None:
+            return self.pause_key(ev, key, base)
+        if ev.kind == PRESS and key in ("q", "escape", "p"):  # q sits just above A: pause, don't quit
+            self.pause()
+            return None
         if base in LANE_KEYS:
             lane = LANE_KEYS.index(base)
             if ev.kind == PRESS:
@@ -930,6 +944,108 @@ class Game:
             else:
                 self.adjust_settings(key)
         return None
+
+    # -- pause ------------------------------------------------------------------
+    # Esc, P or Q stops the song where it is. Resuming counts in three beats on a frozen
+    # highway, then the song carries on from exactly where it stopped. A sustain held when
+    # the song stopped needs its fret held again by the end of the count-in, or it drops.
+
+    COUNT_BEATS = 3
+
+    def pause(self) -> None:
+        assert self.player is not None
+        if not self.player.started:
+            return
+        self.paused_at = self.song_time(time.perf_counter())
+        self.advance(self.paused_at)  # settle everything up to the moment it stopped
+        self.player.pause()
+        self.resume_at = None
+
+    def count_in(self) -> float:
+        """Seconds per count: the song's beat where it stopped, kept between brisk and patient."""
+        assert self.paused_at is not None
+        b = self.beat_at(self.paused_at)
+        return min(0.8, max(0.35, self.time_at_beat(b + 1) - self.time_at_beat(b)))
+
+    def resume(self) -> None:
+        assert self.player is not None and self.paused_at is not None
+        if self.kitty and not self.autoplay:
+            for s in list(self.sustains):
+                if s.holding and s.lane not in self.held:
+                    self.release(s.lane, self.paused_at)  # let go during the pause: dropped
+            self.sustains = [s for s in self.sustains if s.holding]
+        self.paused_at = self.resume_at = None
+        self.player.resume()
+
+    def pause_key(self, ev: KeyEvent, key: str, base: str) -> str | None:
+        if base in LANE_KEYS:  # frets can be pressed again, ready to hold a sustain, but judge nothing
+            lane = LANE_KEYS.index(base)
+            if ev.kind == PRESS:
+                self.held.add(lane)
+                self.last_press[lane] = ev.t
+            elif ev.kind == RELEASE:
+                self.held.discard(lane)
+            return None
+        if ev.kind != PRESS:
+            return None
+        if key == "q":
+            return "quit"
+        if key == "r":
+            return "restart"
+        if key in ("escape", "p", "enter"):
+            if self.resume_at is None:
+                self.resume_at = time.perf_counter() + self.COUNT_BEATS * self.count_in()
+            elif key in ("escape", "p"):
+                self.resume_at = None  # changed their mind: stay paused
+        elif key in ("up", "down"):
+            self.adjust_settings("[" if key == "up" else "]")
+        else:
+            self.adjust_settings(key)
+        return None
+
+    def held_sustain_keys(self) -> list[str]:
+        """Frets to hold again by the end of the count-in, to keep a sustain going."""
+        if not self.kitty or self.autoplay:
+            return []
+        names = [k.upper() if len(k) == 1 else k.title() for k in LANE_KEYS]
+        return [names[s.lane] for s in self.sustains if s.holding and s.lane not in self.held]
+
+    def draw_pause(self, c: Canvas, t: float) -> None:
+        """The pause menu over the dimmed, frozen highway; or the count-in, over a clear one."""
+        hold = self.held_sustain_keys()
+        if self.resume_at is not None:  # the notes stay in plain sight, to read what's coming
+            count = max(1, math.ceil((self.resume_at - t) / self.count_in()))
+            hx, hw, _ = getattr(self, "highway", (0, c.w, c.h - 5))
+            mid = hx + hw // 2
+            y = 3  # high up, over the notes furthest away; just the digit's own cells
+            for i, row in enumerate(DIGITS[str(count)]):
+                for k, ch in enumerate(row):
+                    if ch != " ":
+                        c.set(mid - len(row) // 2 + k, y + i, ch, ACCENT)
+            if hold:
+                line = f" Hold {' + '.join(hold)} "
+                c.text(mid - len(line) // 2, y + 4, line, INK, STAR, bold=True)
+            return
+        for y in range(c.h):
+            fg, bg = c.fg[y], c.bg[y]
+            for x in range(c.w):
+                if fg[x] is not None:
+                    fg[x] = mix(fg[x], INK, 0.65)
+                if bg[x] is not None:
+                    bg[x] = mix(bg[x], INK, 0.65)
+        w = min(40, c.w - 2)
+        x = (c.w - w) // 2
+        y = max(0, c.h // 2 - 4)
+        c.fill(x - 1, y - 1, w + 2, 9, PANEL)
+        progress = f"{mmss(max(0.0, self.paused_at or 0.0))} / {mmss(self.duration)}"
+        section(c, x, y, w, "PAUSED", progress, TEXT)
+        c.text(x, y + 1, clip(self.song.title, w), DIM)
+        if hold:
+            self._center(c, y + 3, clip(f"Hold {' + '.join(hold)} when you resume to keep your sustain", w), STAR)
+        if time.perf_counter() < self.notice_until:
+            self._center(c, y + 4, self.setting_notice, LILAC)
+        hints(c, y + 5, [("Esc", "resume"), ("R", "restart"), ("Q", "quit")])
+        hints(c, y + 6, [("-/=", "offset"), ("↑/↓", "speed")])
 
     def song_time(self, perf: float) -> float:
         """Monotonic song time: after the clock re-syncs (e.g. an audio stall) it can step back
@@ -1141,6 +1257,7 @@ class Game:
         gap = 3 + 2 * extra
         hx = (c.w - highway_w - (gap + HUD_W if show_hud else 0)) // 2
         top, strike = 1, c.h - 5
+        self.highway = (hx, highway_w, strike)  # where the count-in goes
         span = strike + 0.5 - top
         perf = time.perf_counter()
 
@@ -1390,7 +1507,7 @@ class Game:
         if perf < self.notice_until:
             c.text(x, y + 2, self.setting_notice, LILAC)
         c.text(x, c.h - 2, "I details", DIM)
-        c.text(x + w - 10, c.h - 2, "Q end song", DIM)
+        c.text(x + w - 9, c.h - 2, "Esc pause", DIM)
 
     def draw_details(self, c: Canvas, x: int, y: int) -> None:
         s, p = self.stats, self.player
