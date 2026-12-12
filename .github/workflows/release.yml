@@ -6,6 +6,14 @@ on:
       # Publish on any tag starting with a `v`, e.g., v1.2.3
       - v*
 
+# No permissions by default; the publish job asks only for what it needs.
+permissions: {}
+
+# Never run two publishes at once, and never cancel one partway through.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   pypi:
     name: Publish to PyPI
@@ -14,8 +22,8 @@ jobs:
     environment:
       name: pypi
     permissions:
-      id-token: write
-      contents: read
+      id-token: write  # mint the OIDC token PyPI trusted publishing exchanges for an upload token
+      contents: read  # check out the repository
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
