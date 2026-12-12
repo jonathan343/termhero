@@ -1,0 +1,52 @@
+name: Bug report
+description: Something doesn't work, looks wrong, or feels off.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. Screenshots help for anything visual.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - Windows
+    validations:
+      required: true
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal
+      description: The terminal app you play in, with its version if you know it.
+      placeholder: Ghostty 1.2, Windows Terminal, macOS Terminal, ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: termhero version
+      description: The output of `uvx termhero --version`, or `termhero --version` if you installed it.
+      placeholder: termhero 0.5.0
+    validations:
+      required: true
+  - type: textarea
+    id: keytest
+    attributes:
+      label: Key test output
+      description: >-
+        For problems with keys or held notes: run `uvx termhero keytest`, hold A for a second, press A and S
+        together, then press q. Paste everything it printed.
+      render: text
+  - type: textarea
+    id: details
+    attributes:
+      label: Details panel
+      description: >-
+        For timing or sound problems: press I during a song and copy the Input, Audio and Clock lines.
+      render: text
