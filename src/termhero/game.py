@@ -401,6 +401,7 @@ class Game:
         self.last_hit = [-1.0] * 6
         self.judgment: tuple[str, Color, float, float] | None = None  # text, color, err, perf time
         self.prev_now = -1e9
+        self.frame_now = -1e9
 
         self.player = Player(song.backing, song.lead, song.sample_rate, null_backend=self.null_audio)
         self.player.user_offset = self.user_offset
@@ -417,7 +418,8 @@ class Game:
                 t = time.perf_counter()
                 if t < next_frame:
                     continue
-                now = self.player.song_time(t)
+                # Never draw backwards, e.g. when the clock re-syncs after an audio stall.
+                now = self.frame_now = max(self.player.song_time(t), self.frame_now)
                 if self.player.started:
                     self.update(now)
                     if now > song.duration + 0.5:

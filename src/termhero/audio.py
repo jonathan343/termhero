@@ -5,6 +5,10 @@ position). The chunk we are filling will be heard roughly one buffer-length
 later. A rolling median of (position - wallclock) gives a stable mapping from
 perf_counter() to "song time as currently heard", which the game uses both for
 drawing and for timestamping key presses.
+
+The clock never runs ahead of the audio actually handed to the device: if the
+device stalls (e.g. Bluetooth reconnecting), the song freezes instead of
+scrolling notes past the player, and the mapping is rebuilt when audio resumes.
 """
 
 from __future__ import annotations
@@ -15,6 +19,51 @@ from collections import deque
 
 import miniaudio
 import numpy as np
+
+
+STALL_SECONDS = 0.1  # a gap between callbacks longer than this means the device stalled
+
+
+class SongClock:
+    """Maps perf_counter() to heard song time from (time, position) samples of audio callbacks."""
+
+    def __init__(self, sample_rate: int, latency: float) -> None:
+        self.sr = sample_rate
+        self.latency = latency
+        self.user_offset = 0.0  # seconds; extra latency compensation from calibration
+        self._samples: deque[float] = deque(maxlen=64)
+        self._callbacks = 0
+        self._offset: float | None = None
+        self._last_t: float | None = None
+        self._limit = 0.0  # furthest stream position (s) the clock may report, see on_callback
+        self.period = 0.0  # seconds of audio per callback
+        self.jitter_ms = 0.0
+
+    def on_callback(self, t: float, start: int, frames: int) -> None:
+        """Called from the audio thread when the device asks for frames [start, start+frames)."""
+        period = frames / self.sr
+        if self._last_t is not None and t - self._last_t > max(STALL_SECONDS, 5 * period):
+            self._samples.clear()  # the old wall-clock mapping no longer holds
+        self._last_t = t
+        self.period = period
+        # Allow one extra period of slack for callback jitter before freezing.
+        self._limit = (start + 2 * frames) / self.sr
+        self._callbacks += 1
+        if self._callbacks > 3:  # skip initial buffer priming
+            self._samples.append(start / self.sr - t)
+            self._offset = statistics.median(self._samples)
+            if self._callbacks % 16 == 0 and len(self._samples) > 2:
+                self.jitter_ms = statistics.pstdev(self._samples) * 1000
+
+    @property
+    def started(self) -> bool:
+        return self._offset is not None
+
+    def song_time(self, t: float) -> float:
+        if self._offset is None:
+            return -1e9
+        position = min(t + self._offset, self._limit)
+        return position - self.latency - self.user_offset
 
 
 class Player:
@@ -36,11 +85,6 @@ class Player:
         self.pos = -int(lead_in * sample_rate)  # frames handed to the device so far
         self.lead_target = 1.0
         self._lead_gain = 1.0
-        self.user_offset = 0.0  # seconds; extra latency compensation from calibration
-        self._samples: deque[float] = deque(maxlen=64)
-        self._callbacks = 0
-        self._offset: float | None = None
-        self._period_frames = 0
 
         backends = [miniaudio.Backend.NULL] if null_backend else None
         self.device = miniaudio.PlaybackDevice(
@@ -55,7 +99,7 @@ class Player:
         # pyminiaudio doesn't expose the device's real buffer depth, so estimate
         # miniaudio's default of 3 periods; the calibration offset absorbs the rest
         # (plus Bluetooth/DAC latency, which no API reports reliably anyway).
-        self.latency = 3 * period_ms / 1000
+        self.clock = SongClock(sample_rate, latency=3 * period_ms / 1000)
 
     # -- audio thread ---------------------------------------------------------
 
@@ -64,7 +108,6 @@ class Player:
         while True:
             t = time.perf_counter()
             start = self.pos
-            self._period_frames = frames
             out = np.zeros((frames, 2), np.float32)
             # Ramp lead gain toward its target over ~30ms to avoid clicks.
             g0 = self._lead_gain
@@ -79,10 +122,7 @@ class Player:
                     out[o : o + b - a] += self.lead[a:b] * ramp
             self._lead_gain = g1
             self.pos = start + frames  # keeps advancing (silence) after the song ends
-            self._callbacks += 1
-            if self._callbacks > 3:  # skip initial buffer priming
-                self._samples.append(start / self.sr - t)
-                self._offset = statistics.median(self._samples)
+            self.clock.on_callback(t, start, frames)
             frames = yield out.tobytes()
 
     # -- main thread ----------------------------------------------------------
@@ -100,21 +140,28 @@ class Player:
 
     @property
     def started(self) -> bool:
-        return self._offset is not None
+        return self.clock.started
 
     def song_time(self, t: float | None = None) -> float:
         """Song time (seconds) being heard at perf_counter() time t."""
-        if self._offset is None:
-            return -1e9
-        if t is None:
-            t = time.perf_counter()
-        return t + self._offset - self.latency - self.user_offset
+        return self.clock.song_time(time.perf_counter() if t is None else t)
+
+    @property
+    def user_offset(self) -> float:
+        return self.clock.user_offset
+
+    @user_offset.setter
+    def user_offset(self, value: float) -> None:
+        self.clock.user_offset = value
+
+    @property
+    def latency(self) -> float:
+        return self.clock.latency
 
     @property
     def jitter_ms(self) -> float:
-        s = list(self._samples)
-        return statistics.pstdev(s) * 1000 if len(s) > 2 else 0.0
+        return self.clock.jitter_ms
 
     @property
     def period_ms(self) -> float:
-        return self._period_frames / self.sr * 1000
+        return self.clock.period * 1000
