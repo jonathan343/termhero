@@ -4,7 +4,7 @@ import helpers
 import numpy as np
 import pytest
 
-from termhero.library import load, prepare, scan
+from termhero.library import bundled_songs, load, prepare, scan
 
 
 @pytest.fixture(scope="module")
@@ -71,7 +71,19 @@ def test_missing_audio_is_a_clear_error(tmp_path, demo):
     (d / "notes.chart").write_text(helpers.chart_text(demo))
     (entry,), _ = scan([d])
     with pytest.raises(ValueError, match="no audio"):
-        load(prepare(entry), "guitar", "expert")
+        prepare(entry)  # before the track picker, not after a difficulty is chosen
+
+
+def test_prepared_length_matches_the_play_screen(tmp_path, demo):
+    d = helpers.write_folder(tmp_path / "song", demo, stems="wav")
+    (entry,), _ = scan([d])
+    prepared = prepare(entry)
+    song = load(prepared, "guitar", "expert")
+    assert prepared.length("guitar", "expert") == pytest.approx(song.duration, abs=0.01)
+    # The bundled songs end with audio after the last note, which the picker used to leave out.
+    war = prepare(bundled_songs()[0])
+    last_start = war.chart.tracks[("guitar", "expert")][-1].time  # what the picker showed: 2:44
+    assert war.length("guitar", "expert") == pytest.approx(174.86, abs=0.01) and last_start < 165
 
 
 @pytest.mark.parametrize(
