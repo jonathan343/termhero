@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.0
+
+### Enhancements
+* Give every screen a new look: plum-black backgrounds that read the same in light and dark terminal themes, a block-letter logo, a numbered song list, a big score, a streak meter and a regrouped HUD. Gameplay and controls are unchanged.
+
+### Bug fixes
+* Fit the HUD's audio line in an 80-column terminal, and end any HUD value that doesn't fit with an ellipsis.
+
 ## v0.1.0
 
 ### Features
