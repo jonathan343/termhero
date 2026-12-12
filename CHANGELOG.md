@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.0
+
+### Features
+* Add personal bests: termhero remembers your best score, accuracy and streak on every song and difficulty, celebrates a new best and a flawless run on the results screen, and shows your bests in the song list and track picker.
+* Pause a song with Esc (or p or q): resume after a three-beat count-in, restart, or end the song from the pause menu.
+
+### Enhancements
+* Show the length of the built-in songs and the demo in the song list, next to their tag.
+
 ## v0.5.1
 
 ### Enhancements
