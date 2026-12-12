@@ -89,12 +89,23 @@ class SngPackage:
                 return
 
             index, count = self._section(f, file_size, "file index", min_entry=17)
+            entries = []
             for _ in range(count):
                 (nlen,) = index.unpack("<B")
                 name = index.take(nlen).decode("utf-8", "replace")
-                size, offset = index.unpack("<QQ")
-                if offset + size > file_size:
-                    raise SngError(f"file {name!r} extends past the end of the package")
+                entries.append((name, *index.unpack("<QQ")))
+
+            # File contents must lie inside the declared file data section.
+            head = f.read(8)
+            if len(head) < 8:
+                raise SngError("missing file data section")
+            (data_len,) = struct.unpack("<Q", head)
+            data_start = f.tell()
+            if data_start + data_len > file_size:
+                raise SngError("file data section extends past the end of the package")
+            for name, size, offset in entries:
+                if offset < data_start or offset + size > data_start + data_len:
+                    raise SngError(f"file {name!r} lies outside the file data section")
                 self.files[name.split("/")[-1].lower()] = (offset, size)
 
         # 256-byte repeating key: i ^ mask[i % 16] for i in 0..255.

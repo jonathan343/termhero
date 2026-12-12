@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
@@ -45,6 +46,20 @@ class Note:
 MAX_RESOLUTION = 1 << 16  # ticks per quarter note; real charts use 192 or 480
 MAX_BEAT_LINES = 100_000  # hours of beats; stops a hostile end tick from exhausting memory
 MAX_OFFSET = 60.0  # seconds of chart offset/delay accepted
+MAX_CHART_SECONDS = 20 * 60  # notes later than this (or non-finite) are dropped
+
+
+def clean_notes(notes: list[Note]) -> list[Note]:
+    """Drop notes at non-finite or absurd times and clamp sustains, so huge ticks can't break the game."""
+    out = []
+    for n in notes:
+        if not (math.isfinite(n.time) and -MAX_OFFSET <= n.time <= MAX_CHART_SECONDS):
+            continue
+        if not math.isfinite(n.dur) or n.dur < 0:
+            n.dur = 0.0
+        n.dur = min(n.dur, MAX_CHART_SECONDS - n.time)
+        out.append(n)
+    return out
 
 
 class TempoMap:
@@ -90,7 +105,10 @@ class TempoMap:
             k = 0
             tick = float(start)
             while tick < stop and len(lines) < MAX_BEAT_LINES:
-                lines.append((self.seconds(tick), k % num == 0))
+                t = self.seconds(tick)
+                if not t <= MAX_CHART_SECONDS:  # also stops on inf/nan
+                    return lines
+                lines.append((t, k % num == 0))
                 tick += step
                 k += 1
         return lines

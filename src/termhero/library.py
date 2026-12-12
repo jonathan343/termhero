@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import math
 import os
 import stat
@@ -10,16 +9,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
-import soundfile as sf
-
 from .chart import INSTRUMENTS, MAX_OFFSET, Note, ParsedChart, Song
 from .formats import strip_tags
 from .formats.chartfile import parse_chart
 from .formats.ini import ini_float, parse_ini
 from .formats.midifile import parse_midi
-from .formats.oggfix import is_ogg_opus, repair_opus_granules
 from .formats.sng import SngPackage
+from .mixdown import mix, open_stem
 
 AUDIO_EXTS = (".opus", ".ogg", ".mp3", ".wav", ".flac")
 MAX_TEXT_FILE = 1 << 20  # song.ini
@@ -131,14 +127,22 @@ class SongEntry:
         return SngSource(self.path) if self.kind == "sng" else FolderSource(self.path)
 
 
+MAX_FIELD = 300  # characters kept from a display field such as name or artist
+
+
+def _field(meta: dict[str, str], *keys: str) -> str:
+    value = next((meta[k] for k in keys if meta.get(k)), "")
+    return strip_tags(value[:MAX_FIELD])
+
+
 def _entry_from_meta(path: Path, kind: str, meta: dict[str, str]) -> SongEntry:
     fallback = path.stem if kind == "sng" else path.name
     return SongEntry(
         path=path,
         kind=kind,
-        name=strip_tags(meta.get("name", "")) or fallback,
-        artist=strip_tags(meta.get("artist", "")),
-        charter=strip_tags(meta.get("charter", "") or meta.get("frets", "")),
+        name=_field(meta, "name") or fallback,
+        artist=_field(meta, "artist"),
+        charter=_field(meta, "charter", "frets"),
         length_ms=int(ini_float(meta, "song_length")),
     )
 
@@ -219,52 +223,6 @@ def prepare(entry: SongEntry) -> PreparedSong:
     return PreparedSong(entry, source, chart)
 
 
-MIN_RATE, MAX_RATE = 8_000, 192_000
-MAX_AUDIO_SECONDS = 30 * 60
-MAX_CHANNELS = 8
-
-
-def _check_audio(data: bytes) -> None:
-    """Refuse audio whose header would make decoding or resampling allocate absurd amounts."""
-    info = sf.info(io.BytesIO(data))
-    if not MIN_RATE <= info.samplerate <= MAX_RATE:
-        raise ValueError(f"unsupported sample rate {info.samplerate} Hz")
-    if info.channels > MAX_CHANNELS:
-        raise ValueError(f"too many audio channels ({info.channels})")
-    if info.frames > MAX_AUDIO_SECONDS * info.samplerate:
-        raise ValueError(f"audio is longer than {MAX_AUDIO_SECONDS / 60:g} minutes")
-
-
-def _read_audio(data: bytes) -> tuple[np.ndarray, int]:
-    try:
-        _check_audio(data)
-        return sf.read(io.BytesIO(data), dtype="float32", always_2d=True)
-    except sf.LibsndfileError:
-        # Some chart audio has bad Ogg page granules that libsndfile rejects; fix and retry.
-        if not is_ogg_opus(data):
-            raise
-        fixed, changed = repair_opus_granules(data)
-        if not changed:
-            raise
-        _check_audio(fixed)
-        return sf.read(io.BytesIO(fixed), dtype="float32", always_2d=True)
-
-
-def _decode(data: bytes, target_rate: int | None) -> tuple[np.ndarray, int]:
-    audio, rate = _read_audio(data)
-    if audio.shape[1] == 1:
-        audio = np.repeat(audio, 2, axis=1)
-    elif audio.shape[1] > 2:
-        audio = audio[:, :2]
-    if target_rate and rate != target_rate:
-        n = int(len(audio) * target_rate / rate)
-        src = np.arange(len(audio)) / rate
-        dst = np.arange(n) / target_rate
-        audio = np.stack([np.interp(dst, src, audio[:, c]) for c in range(2)], axis=1).astype(np.float32)
-        rate = target_rate
-    return np.ascontiguousarray(audio), rate
-
-
 def find_stems(source: Source, chart_meta: dict[str, str]) -> dict[str, str]:
     stems: dict[str, str] = {}
     for stem in STEMS:
@@ -295,40 +253,8 @@ def load(
     if not stems:
         raise ValueError("no audio files found (song.ogg, guitar.opus, ...)")
     lead_name = next((s for s in INSTRUMENTS[instrument][3] if s in stems), None)
-
-    rate: int | None = None
-    backing: np.ndarray | None = None
-    lead: np.ndarray | None = None
-
-    def accumulate(acc: np.ndarray | None, audio: np.ndarray) -> np.ndarray:
-        if acc is None:
-            return audio
-        if len(audio) > len(acc):
-            acc, audio = audio, acc
-        acc[: len(audio)] += audio
-        return acc
-
-    for i, (stem, fname) in enumerate(stems.items(), 1):
-        progress(f"decoding {fname} ({i}/{len(stems)})")
-        audio, rate = _decode(source.read(fname), rate)
-        if stem == lead_name:
-            lead = accumulate(lead, audio)
-        else:
-            backing = accumulate(backing, audio)
-    assert rate is not None
-    if backing is None:
-        backing = np.zeros_like(lead)
-    if lead is not None:
-        # Pad to a common length so the player can index both with one position.
-        n = max(len(backing), len(lead))
-        backing = np.pad(backing, ((0, n - len(backing)), (0, 0)))
-        lead = np.pad(lead, ((0, n - len(lead)), (0, 0)))
-    progress("mixing")
-    peak = float(np.abs(backing + lead).max() if lead is not None else np.abs(backing).max())
-    if peak > 0.98:
-        backing *= 0.98 / peak
-        if lead is not None:
-            lead *= 0.98 / peak
+    opened = [open_stem(stem, source.read(fname)) for stem, fname in stems.items()]
+    backing, lead, rate = mix(opened, lead_name, progress)
 
     # Fresh copies so loading the same PreparedSong twice never applies the offset twice.
     notes = [Note(n.time + chart.offset, n.lane, n.dur) for n in chart.tracks[(instrument, difficulty)]]

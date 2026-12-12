@@ -15,7 +15,7 @@ def decode_text(data: bytes) -> str:
         return data.decode("latin-1")
 
 
-_TAG = re.compile(r"<[^>]*>")
+_TAG = re.compile(r"<[^<>]*>")  # [^<>] keeps matching linear on inputs like "<<<<<<"
 
 
 def strip_tags(s: str) -> str:

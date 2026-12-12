@@ -10,11 +10,12 @@ lower, and so on). Open notes are either pitch base-1 when the track has an
 from __future__ import annotations
 
 import io
+import struct
 from bisect import bisect_right
 
 import mido
 
-from ..chart import DIFFICULTIES, INSTRUMENTS, OPEN_LANE, Note, ParsedChart, TempoMap
+from ..chart import DIFFICULTIES, INSTRUMENTS, OPEN_LANE, Note, ParsedChart, TempoMap, clean_notes
 
 _GREEN = {"expert": 96, "hard": 84, "medium": 72, "easy": 60}
 _SYSEX_DIFF = {"easy": 0, "medium": 1, "hard": 2, "expert": 3}
@@ -24,6 +25,7 @@ _TRACK_TO_INSTRUMENT = {name: inst for inst, (_, _, names, _) in INSTRUMENTS.ite
 
 
 def parse_midi(data: bytes, sustain_cutoff: int | None = None) -> ParsedChart:
+    check_structure(data)
     mid = mido.MidiFile(file=io.BytesIO(data), clip=True)
     resolution = mid.ticks_per_beat
     # Sustains shorter than a 1/12 step are treated as taps unless song.ini overrides.
@@ -93,8 +95,8 @@ def parse_midi(data: bytes, sustain_cutoff: int | None = None) -> ParsedChart:
                     continue
                 length = end - start
                 out.add((start, lane, length if length > cutoff else 0))
-            if out:
-                tracks[(inst, diff)] = [
+            converted = clean_notes(
+                [
                     Note(
                         time=tempo.seconds(s),
                         lane=lane,
@@ -102,6 +104,9 @@ def parse_midi(data: bytes, sustain_cutoff: int | None = None) -> ParsedChart:
                     )
                     for s, lane, length in sorted(out)
                 ]
+            )
+            if converted:
+                tracks[(inst, diff)] = converted
     return ParsedChart(tempo=tempo, tracks=tracks, end_tick=end_tick)
 
 
@@ -121,3 +126,73 @@ def _merge_phrases(phrases: list[tuple[int, int]]) -> tuple[list[int], list[int]
 def _in_phrase(starts: list[int], ends: list[int], tick: int) -> bool:
     i = bisect_right(starts, tick) - 1
     return i >= 0 and tick < ends[i]
+
+
+# -- framing check --------------------------------------------------------------
+# mido decodes variable-length numbers of any length by repeatedly shifting a
+# growing integer, so a long run of continuation bytes takes quadratic time. A
+# linear pass over the chunk and event framing (mirroring mido's running-status
+# rules) rejects such files first. Real files never use more than 4 bytes.
+
+_SYSTEM_MESSAGE_SIZE = {0xF1: 2, 0xF2: 3, 0xF3: 2, 0xF6: 1, 0xF8: 1, 0xFA: 1, 0xFB: 1, 0xFC: 1, 0xFE: 1}
+
+
+def check_structure(data: bytes) -> None:
+    if data[:4] != b"MThd":
+        raise ValueError("not a MIDI file")
+    pos = 0
+    while pos + 8 <= len(data):
+        (length,) = struct.unpack_from(">I", data, pos + 4)
+        end = pos + 8 + length
+        if end > len(data):
+            raise ValueError("truncated MIDI chunk")
+        if data[pos : pos + 4] == b"MTrk":
+            _check_track(data, pos + 8, end)
+        pos = end
+
+
+def _vlq(data: bytes, p: int, end: int) -> tuple[int, int]:
+    value = 0
+    for _ in range(4):
+        if p >= end:
+            raise ValueError("truncated MIDI event")
+        b = data[p]
+        p += 1
+        value = (value << 7) | (b & 0x7F)
+        if b < 0x80:
+            return value, p
+    raise ValueError("malformed MIDI variable-length number")
+
+
+def _check_track(data: bytes, p: int, end: int) -> None:
+    last_status: int | None = None
+    while p < end:
+        _, p = _vlq(data, p, end)  # delta time
+        if p >= end:
+            raise ValueError("truncated MIDI event")
+        status = data[p]
+        p += 1
+        peeked = 0
+        if status < 0x80:
+            if last_status is None:
+                raise ValueError("MIDI running status without a status byte")
+            status, peeked = last_status, 1
+        elif status != 0xFF:
+            last_status = status  # meta events don't set running status (as in mido)
+        if status == 0xFF:
+            p += 1  # meta type
+            length, p = _vlq(data, p, end)
+            p += length
+        elif status in (0xF0, 0xF7):
+            length, p = _vlq(data, p, end)
+            p += length
+        else:
+            if status < 0xF0:
+                size = 2 if 0xC0 <= status < 0xE0 else 3
+            elif status in _SYSTEM_MESSAGE_SIZE:
+                size = _SYSTEM_MESSAGE_SIZE[status]
+            else:
+                raise ValueError(f"invalid MIDI status byte 0x{status:02x}")
+            p += size - 1 - peeked
+        if p > end:
+            raise ValueError("truncated MIDI event")

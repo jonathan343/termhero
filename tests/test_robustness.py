@@ -45,7 +45,7 @@ def test_sng_file_entry_past_end_is_rejected(tmp_path):
     i = data.index(b"notes.chart") + len("notes.chart")
     struct.pack_into("<Q", data, i, 10**9)
     p.write_bytes(bytes(data))
-    with pytest.raises(SngError, match="past the end"):
+    with pytest.raises(SngError, match="outside the file data section"):
         SngPackage(p)
 
 
@@ -93,8 +93,8 @@ def test_oversized_song_ini_is_skipped(tmp_path):
 
 import numpy as np  # noqa: E402
 
-from termhero import library  # noqa: E402
-from termhero.chart import MAX_BEAT_LINES, TempoMap  # noqa: E402
+from termhero import library, mixdown  # noqa: E402
+from termhero.chart import MAX_BEAT_LINES, MAX_CHART_SECONDS, TempoMap  # noqa: E402
 from termhero.formats.chartfile import parse_chart  # noqa: E402
 
 
@@ -110,8 +110,14 @@ def test_junk_time_signature_is_ignored():
     assert len(tm.beat_lines(192 * 8)) == 8
 
 
+def test_beat_lines_stop_at_the_chart_time_limit():
+    lines = TempoMap(192, []).beat_lines(10**15)
+    assert lines[-1][0] <= MAX_CHART_SECONDS < lines[-1][0] + 0.5 + 1e-9
+
+
 def test_beat_lines_are_capped():
-    assert len(TempoMap(192, []).beat_lines(10**15)) == MAX_BEAT_LINES
+    # 1 ms per beat: 1.2 million beats fit in the time limit, so the count cap applies.
+    assert len(TempoMap(192, [(0, 1000.0)]).beat_lines(10**15)) == MAX_BEAT_LINES
 
 
 @pytest.mark.parametrize("value", ["nan", "inf", "-1e9"])
@@ -130,10 +136,103 @@ def test_non_finite_ini_delay_is_ignored(tmp_path):
 def test_absurd_sample_rate_is_rejected():
     tiny = helpers.wav_bytes(np.zeros((10, 2), np.float32), 1)  # 10 frames claiming 1 Hz
     with pytest.raises(ValueError, match="sample rate"):
-        library._decode(tiny, 48000)
+        mixdown.open_stem("x.wav", tiny)
 
 
 def test_overlong_audio_is_rejected(monkeypatch):
-    monkeypatch.setattr(library, "MAX_AUDIO_SECONDS", 1)
+    monkeypatch.setattr(mixdown, "MAX_SECONDS", 1)
     with pytest.raises(ValueError, match="longer than"):
-        library._decode(helpers.wav_bytes(np.zeros((8000 * 2, 2), np.float32), 8000), None)
+        mixdown.open_stem("x.wav", helpers.wav_bytes(np.zeros((8000 * 2, 2), np.float32), 8000))
+
+
+def test_output_buffers_are_bounded_whatever_the_inputs():
+    # The review's case: 30 minutes of 8 kHz mono next to a 192 kHz backing stem.
+    stems = [mixdown.Stem("song", b"", 192_000, 192_000 * 60, 2), mixdown.Stem("guitar", b"", 8_000, 8_000 * 1800, 1)]
+    rate = mixdown.output_rate(stems)
+    assert rate == 48_000
+    assert mixdown.output_frames(stems, rate) == (mixdown.MAX_SECONDS + 1) * 48_000
+
+
+@pytest.mark.parametrize(("src", "dst", "block"), [(44100, 48000, 1000), (48000, 44100, 777), (8000, 48000, 64)])
+def test_streaming_resampler_matches_whole_array_interp(src, dst, block):
+    x = np.random.default_rng(3).uniform(-1, 1, (src // 2, 2)).astype(np.float32)
+    n = int(len(x) * dst / src)
+    expected = np.stack([np.interp(np.arange(n) * src / dst, np.arange(len(x)), x[:, c]) for c in range(2)], axis=1)
+    out = np.zeros((n, 2), np.float32)
+    r = mixdown._Resampler(src, dst)
+    for i in range(0, len(x), block):
+        r.feed(x[i : i + block], out)
+    produced = r.out
+    # Output frames past the last input sample (under one input frame) are not produced.
+    assert produced >= n - -(-dst // src)
+    assert np.allclose(out[:produced], expected[:produced], atol=1e-5)
+
+
+def test_mix_of_stems_at_different_rates(tmp_path):
+    s = helpers.song()
+    a = mixdown.open_stem("song", helpers.wav_bytes(s.backing[: 44100 * 5], 44100))
+    b = mixdown.open_stem("guitar", helpers.wav_bytes(helpers.resample(s.lead[: 44100 * 5], 44100, 48000), 48000))
+    backing, lead, rate = mixdown.mix([a, b], "guitar")
+    assert rate == 44100 and lead is not None
+    assert abs(len(backing) - 44100 * 5) <= 1
+    assert np.allclose(backing[:1000], s.backing[:1000], atol=1e-4)
+    assert np.allclose(lead[1000:2000], s.lead[1000:2000], atol=2e-2)  # resampled twice
+
+
+def test_notes_at_absurd_ticks_are_dropped():
+    text = "[Song]\n{\n Resolution = 192\n}\n[ExpertSingle]\n{\n 0 = N 0 0\n 1" + "0" * 304 + " = N 1 0\n 192 = N 2 1" + "0" * 30 + "\n}\n"
+    notes = parse_chart(text).tracks[("guitar", "expert")]
+    assert [n.lane for n in notes] == [0, 2]
+    assert all(np.isfinite(n.time) and np.isfinite(n.dur) for n in notes)
+    assert notes[1].time + notes[1].dur <= 20 * 60
+
+
+def test_tag_stripping_is_linear():
+    import time
+
+    from termhero.formats import strip_tags
+
+    t = time.perf_counter()
+    assert strip_tags("<" * 200_000) == "<" * 200_000
+    assert time.perf_counter() - t < 0.5
+    assert strip_tags("<color=#f00>Qw</color>erty") == "Qwerty"
+
+
+def test_long_midi_variable_length_number_is_rejected_quickly():
+    import time
+
+    from termhero.formats.midifile import parse_midi
+
+    header = b"MThd" + struct.pack(">IHHH", 6, 1, 1, 480)
+    body = b"\x80" * 2_000_000 + b"\x00"  # an absurdly long delta time
+    data = header + b"MTrk" + struct.pack(">I", len(body)) + body
+    t = time.perf_counter()
+    with pytest.raises(ValueError, match="variable-length"):
+        parse_midi(data)
+    assert time.perf_counter() - t < 0.5
+
+
+def test_midi_framing_check_accepts_real_files():
+    from termhero.formats.midifile import check_structure
+
+    check_structure(helpers.midi_bytes(helpers.song()))  # running status, meta events, note on/off
+
+
+def test_sng_entry_pointing_into_its_own_header_is_rejected(tmp_path):
+    p = tmp_path / "x.sng"
+    write_sng(p, {"name": "n"}, {"notes.chart": b"abc"})
+    data = bytearray(p.read_bytes())
+    i = data.index(b"notes.chart") + len("notes.chart")
+    struct.pack_into("<Q", data, i + 8, 0)  # offset 0: the header
+    p.write_bytes(bytes(data))
+    with pytest.raises(SngError, match="outside the file data"):
+        SngPackage(p)
+
+
+def test_sng_without_data_section_is_rejected(tmp_path):
+    p = tmp_path / "x.sng"
+    write_sng(p, {"name": "n"}, {"notes.chart": b"abc"})
+    data = p.read_bytes()
+    p.write_bytes(data[: -(8 + 3)])  # drop the data length field and contents
+    with pytest.raises(SngError):
+        SngPackage(p)

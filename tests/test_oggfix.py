@@ -9,7 +9,7 @@ import soundfile as sf
 
 import helpers
 from termhero.formats.oggfix import _ogg_crc, opus_packet_samples, repair_opus_granules
-from termhero.library import _decode
+from termhero.mixdown import add_stem, open_stem
 
 
 def _pages(data: bytes) -> list[tuple[int, int]]:
@@ -63,8 +63,10 @@ def test_bad_granules_are_repaired_exactly(opus):
 
 def test_loader_recovers_from_bad_granules(opus):
     broken = _bump_granule(opus, len(_pages(opus)) // 2, 488)
-    audio, rate = _decode(broken, None)
-    assert rate == 48000 and len(audio) == 48000 * 20
+    stem = open_stem("song.opus", broken)
+    dest = np.zeros((48000 * 21, 2), np.float32)
+    assert stem.rate == 48000
+    assert add_stem(stem, dest, 48000) == 48000 * 20
 
 
 def test_packet_durations():
