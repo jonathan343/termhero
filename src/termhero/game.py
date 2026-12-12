@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .audio import NoAudioDevice, Player
+from .bests import Best, Bests, Outcome
 from .chart import DIFFICULTIES, HIT, INSTRUMENTS, MISSED, OPEN_LANE, PENDING, Note, Song, generate_star_phrases
 from .library import PreparedSong, SongEntry, load, prepare, scan, songs_home
 from .render import LEFT, LOWER, Canvas, Color, Presenter, printable
@@ -205,6 +206,7 @@ class Game:
         save_settings: Callable[[Settings], None] = lambda s: None,
         autoplay: bool = False,
         null_audio: bool = False,
+        bests: Bests | None = None,
     ) -> None:
         self.term = term
         self.inp = term.input
@@ -245,6 +247,9 @@ class Game:
                 time.perf_counter(),
             )
         self.last_track = (self.settings.instrument, self.settings.difficulty)
+        self.bests = bests if bests is not None else Bests()
+        self.outcome: Outcome | None = None  # how the last run compared with the player's best
+        self.ended_early = False
 
     # -- top level ------------------------------------------------------------
 
@@ -256,8 +261,10 @@ class Game:
                 if song is None:
                     continue
                 while True:
-                    if self.play(song) == "error":
+                    result = self.play(song)
+                    if result == "error":
                         break  # back to the song list, which shows the error
+                    self.record_run(result)
                     self.persist()  # after every song, so a crash later loses nothing
                     if self.menu(self.draw_results, self.results_key) == "back":
                         break
@@ -283,13 +290,38 @@ class Game:
                 # screen is left to show it on.
                 self.save_error = f"could not save settings: {e}"
                 self.message = (self.save_error, ERROR, time.perf_counter())
+        try:
+            self.bests.save()
+        except (OSError, ValueError) as e:
+            self.save_error = f"could not save personal bests: {e}"
+            self.message = (self.save_error, ERROR, time.perf_counter())
+
+    def record_run(self, result: str) -> None:
+        """Compare a finished run with the player's best. Autoplay and songs ended early don't count."""
+        s, song = self.stats, self.song
+        self.outcome = None
+        self.ended_early = result == "quit"
+        judged = s.hits + s.counts["MISS"]
+        if result != "done" or self.autoplay or not song.chart_id or not judged:
+            return
+        run = Best(
+            score=round(s.score),
+            accuracy=round(s.hits / judged * 100, 1),
+            streak=s.best_streak,
+            full_combo=s.counts["MISS"] == 0 and s.best_streak == s.hits,  # no misses, streak never broken
+        )
+        self.outcome = self.bests.record(song.chart_id, song.instrument, song.difficulty, run)
 
     def open_song(self, entry: SongEntry) -> Song | None:
         if entry.kind == "demo":
-            return self.busy(entry, "generating song…", lambda: self.demo())
+            song = self.busy(entry, "generating song…", lambda: self.demo())
+            if song is not None:
+                self.bests.remember(entry, song.chart_id)
+            return song
         prepared = self.busy(entry, "reading chart…", lambda: prepare(entry))
         if prepared is None:
             return None
+        self.bests.remember(entry, prepared.chart_id)
         choice = self.track_select(prepared)
         if choice is None:
             return None
@@ -487,6 +519,14 @@ class Game:
         padding = 0 if dense else 1
         inset = max(0, (c.h - max(24, 13 + 2 * len(self.entries))) // 2)
         y = masthead(c, x, inset + padding, w, compact=dense and w < 71) + padding
+        # Give short libraries room to breathe. Large libraries fit a full Page Down.
+        list_h = max(1, c.h - 2 * inset - (8 if dense else 13))
+        step = 2 if len(items) * 2 <= list_h else 1
+        stacked = step == 2 and w < 55
+        top = max(0, min(self.sel - list_h // 2, len(items) - list_h))
+        shown = items[top : top + list_h]
+        # Each song's best on the track Enter would pick: its accuracy, or FC for a full combo.
+        bests = [self.bests.for_entry(entry, *self.last_track) for entry in shown]
         count = f"{len(items)} of {len(self.entries)} songs" if self.searching or self.query else f"{len(items)} songs"
         if self.adding:
             label = "ADD SONGS"
@@ -502,15 +542,22 @@ class Game:
             c.text(x, y, "/ " + query[-max(1, w - len(count) - 4) :], ACCENT, bold=True)
             c.text(x + w - len(count), y, count, DIM)
         else:
-            section(c, x, y, w, "SONG SELECT", count)
+            inst, diff = self.last_track
+            note = f"{count} · bests on {INSTRUMENTS[inst][0]} {diff.title()}"
+            section(c, x, y, w, "SONG SELECT", note if any(bests) and w >= 60 else count)
 
-        # Give short libraries room to breathe. Large libraries fit a full Page Down.
-        list_h = max(1, c.h - 2 * inset - (8 if dense else 13))
-        step = 2 if len(items) * 2 <= list_h else 1
-        stacked = step == 2 and w < 55
-        top = max(0, min(self.sel - list_h // 2, len(items) - list_h))
         digits = max(2, len(str(len(items))))
-        for row, entry in enumerate(items[top : top + list_h]):
+        rights = []
+        for entry in shown:
+            tag = "DEMO" if entry.kind == "demo" else "BUILT-IN" if entry.builtin else ""
+            duration = mmss(entry.length_ms / 1000) if entry.length_ms else ""
+            charter = clip(entry.charter, min(18, w // 3 - len(duration) - 2))
+            rights.append((tag, tag or "  ".join(t for t in (charter, duration) if t)))
+        # Bests line up in a column; on a narrow screen a best takes the place of the tag or charter.
+        narrow = w < 60
+        column = not narrow and any(bests)
+        best_x = x + w - 1 - max(len(r) for _, r in rights) - 2 - 6 if column else x + w
+        for row, entry in enumerate(shown):
             i = top + row
             yy = y + step * (row + 1) - int(stacked)
             selected = i == self.sel
@@ -519,12 +566,19 @@ class Game:
                 c.fill(x, yy, w, 2 if stacked else 1, ACCENT)
                 c.set(x, yy, "›", INK, bold=True)
             c.text(x + 2, yy, f"{i + 1:0{digits}}", sub)
-            tag = "DEMO" if entry.kind == "demo" else "BUILT-IN" if entry.builtin else ""
-            duration = mmss(entry.length_ms / 1000) if entry.length_ms else ""
-            charter = clip(entry.charter, min(18, w // 3 - len(duration) - 2))
-            right = tag or "  ".join(t for t in (charter, duration) if t)
+            (tag, right), best = rights[row], bests[row]
+            mark = ("FC" if best.full_combo else f"{best.accuracy:.1f}%") if best else ""
+            if mark and narrow:
+                right, tag = mark, ""
             end = x + w - len(right) - 1
-            c.text(end, yy, right, sub if selected or not tag else LILAC)
+            if mark and narrow:
+                c.text(end, yy, right, INK if selected else ACCENT, bold=best.full_combo)
+            else:
+                c.text(end, yy, right, sub if selected or not tag else LILAC)
+            if column:  # every row leaves the column free, so titles and artists stay aligned
+                end = min(end, best_x)
+                fc = bool(best and best.full_combo)
+                c.text(best_x + 6 - len(mark), yy, mark, INK if selected else ACCENT, bold=fc)
             start = x + digits + 4
             room = end - start - 2
             if stacked:
@@ -633,8 +687,21 @@ class Game:
                     fg = INK if on else TEXT if count is not None else DIM
                     c.text(x + label_w + k * col_w, yy, cell.center(col_w), fg, ACCENT if on else False, bold=on)
 
-            yy = y + step * len(insts) + (2 if roomy or len(insts) <= 3 else 1)
+            yy = y + step * len(insts) + 1
             choice = (insts[cursor[0]], DIFFICULTIES[cursor[1]])
+            chart = getattr(prepared, "chart_id", "")
+            row = [self.bests.get(chart, choice[0], d) for d in DIFFICULTIES] if chart else []
+            if any(row):  # the instrument's best on every difficulty: accuracy, or FC for a full combo
+                c.text(x, yy, "BEST", LILAC, bold=True)
+                for k, best in enumerate(row):
+                    cell = ("FC" if best.full_combo else f"{best.accuracy:.1f}%") if best else "·"
+                    if best and len(cell) >= col_w:
+                        cell = f"{best.accuracy:.0f}%"
+                    color = ACCENT if best and k == cursor[1] else LILAC if best else SEP
+                    c.text(x + label_w + k * col_w, yy, cell.center(col_w), color, bold=bool(best and best.full_combo))
+                yy += 1
+            if (roomy or len(insts) <= 3) and yy < bottom - 5:
+                yy += 1
             if choice in notes:
                 track = notes[choice]
                 opens = sum(1 for n in track if n.lane == OPEN_LANE)
@@ -642,7 +709,11 @@ class Game:
                 self._center(c, yy, f"{len(track)} note{'s' * (len(track) != 1)}   ·   {mmss(length)}", TEXT)
                 if opens:
                     self._center(c, yy + 1, f"{opens} open note{'s' * (opens != 1)} on Space", LILAC)
-                if yy + 3 <= bottom - 5:
+                last = yy + bool(opens)
+                if best := self.bests.get(chart, *choice):  # accuracy is in the row above
+                    last += 1
+                    self._center(c, last, f"Best {format_score(best.score)}   ·   streak {best.streak}", ACCENT)
+                if max(last + 2, yy + 3) <= bottom - 5:
                     # Preview the fret colours before the song starts.
                     left = (c.w - HIGHWAY_W) // 2
                     for lane in range(5):
@@ -1330,6 +1401,29 @@ class Game:
         s = s[: c.w]
         c.text(max(0, (c.w - len(s)) // 2), y, s, col, bold=bold)
 
+    def result_badges(self) -> list[tuple[str, Color]]:
+        """The moments worth a screenshot: a new best score, and a full combo."""
+        o = self.outcome
+        badges = []
+        if o and (o.new_score or o.first_play):
+            badges.append(("NEW BEST", ACCENT))
+        if o and o.run.full_combo:
+            badges.append(("FULL COMBO", PINK))
+        return badges
+
+    def best_note(self, width: int) -> str:
+        """One quiet line about the best: the one to beat, or why this run didn't count."""
+        o = self.outcome
+        if o is None:
+            if self.autoplay:
+                return "Autoplay · not saved"
+            return "Ended early · not saved" if self.ended_early else ""
+        if o.previous is None:
+            return ""
+        label = "Previous best" if o.new_score else "Best"
+        score = format_score(o.previous.score)
+        return f"{label}{score:>{max(1, width - len(label))}}"
+
     def draw_results(self, c: Canvas) -> None:
         s = self.stats
         judged = s.hits + s.counts["MISS"]
@@ -1343,15 +1437,43 @@ class Game:
         section(c, x, y, w, "RESULTS", self.song.track_label)
         c.text(x, y + 1, clip(self.song.title, w), TEXT, bold=True)
         y += 3 if roomy else 2
+        o = self.outcome
+        new_acc = bool(o and o.new_accuracy)
+        new_streak = bool(o and o.new_streak)
         if roomy:
             c.text(x, y, "SCORE", DIM)
-            draw_score(c, x, y + 1, w - 26, format_score(s.score))
+            bx = x + 7
+            for text, bg in self.result_badges():
+                c.text(bx, y, f" {text} ", INK, bg, bold=True)
+                bx += len(text) + 3
+            if o and o.new_score:
+                c.text(bx, y, f"+{format_score(s.score - o.previous.score)}", ACCENT, bold=True)
+            c.text(x + w - 24, y, self.best_note(24), DIM)
+            # A row of space under the badges, so a citron badge doesn't run into the citron digits.
+            draw_score(c, x, y + 1 + (bx > x + 7), w - 26, format_score(s.score))
             c.text(x + w - 24, y + 1, f"Accuracy      {acc:>9.1f}%", TEXT, bold=True)
             c.text(x + w - 24, y + 3, f"Best streak   {s.best_streak:>10}", TEXT, bold=True)
+            if new_acc:  # the value itself turns citron, with a word to say why
+                c.text(x + w - 10, y + 1, f"{acc:>9.1f}%", ACCENT, bold=True)
+                c.text(x + w - 8, y + 2, "new best", ACCENT)
+            if new_streak:
+                c.text(x + w - 10, y + 3, f"{s.best_streak:>10}", ACCENT, bold=True)
+                c.text(x + w - 8, y + 4, "new best", ACCENT)
             y += 5
         else:
             self._center(c, y, f"Score   {format_score(s.score)}", ACCENT, bold=True)
             self._center(c, y + 1, f"Accuracy {acc:.1f}%   Best streak {s.best_streak}")
+            badges = self.result_badges()
+            if badges:
+                gain = f"+{format_score(s.score - o.previous.score)}" if o and o.new_score else ""
+                size = sum(len(t) + 4 for t, _ in badges) + len(gain) - (0 if gain else 2)
+                bx = (c.w - size) // 2
+                for t, bg in badges:
+                    c.text(bx, y + 2, f" {t} ", INK, bg, bold=True)
+                    bx += len(t) + 4
+                c.text(bx, y + 2, gain, ACCENT, bold=True)
+            else:
+                self._center(c, y + 2, self.best_note(w), DIM)
             y += 3
         self.draw_counts(c, x, y, w)
         if s.sustains_done or s.sustains_dropped:

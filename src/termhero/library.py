@@ -9,8 +9,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .bests import chart_id
 from .chart import INSTRUMENTS, MAX_OFFSET, Note, ParsedChart, Song
-from .formats import strip_tags
+from .formats import decode_text, strip_tags
 from .formats.chartfile import parse_chart
 from .formats.ini import ini_float, parse_ini
 from .formats.midifile import parse_midi
@@ -216,6 +217,7 @@ class PreparedSong:
     source: Source
     chart: ParsedChart
     stems: list[Stem]  # headers only: audio is decoded in load()
+    chart_id: str = ""  # hash of the chart file, for personal bests
 
     @property
     def tracks(self) -> dict[tuple[str, str], int]:
@@ -239,8 +241,13 @@ def prepare(entry: SongEntry) -> PreparedSong:
     if name.endswith(".mid"):
         cutoff = int(ini_float(source.metadata, "sustain_cutoff_threshold", -1))
         chart = parse_midi(data, sustain_cutoff=cutoff)
+        # The sustain cutoff changes the notes, so it's part of the chart's identity.
+        identity = f"mid:{cutoff}:".encode() + data
     else:
-        chart = parse_chart(data)
+        text = decode_text(data)
+        chart = parse_chart(text)
+        # Windows and Unix line endings are the same chart.
+        identity = text.replace("\r\n", "\n").encode()
     # song.ini `delay` (ms) and .chart `Offset` (s) both mean "notes later relative to audio".
     # song.ini metadata takes priority over [Song], so a valid delay replaces the Offset.
     delay = ini_float(source.metadata, "delay", math.nan)
@@ -254,7 +261,7 @@ def prepare(entry: SongEntry) -> PreparedSong:
         raise ValueError("no audio files found (song.ogg, guitar.opus, ...)")
     # Each stem is re-read when decoded, so only one file's contents is in memory at a time.
     opened = [open_stem(stem, lambda f=fname: source.read(f)) for stem, fname in stems.items()]
-    return PreparedSong(entry, source, chart, opened)
+    return PreparedSong(entry, source, chart, opened, chart_id(identity))
 
 
 def find_stems(source: Source, chart_meta: dict[str, str]) -> dict[str, str]:
@@ -302,4 +309,5 @@ def load(
         instrument=instrument,
         difficulty=difficulty,
         quarters=[t + chart.offset for t in chart.tempo.quarter_times(chart.end_tick)],
+        chart_id=prepared.chart_id,
     )

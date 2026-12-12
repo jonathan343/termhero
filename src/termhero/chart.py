@@ -205,6 +205,7 @@ class Song:
     instrument: str = "guitar"
     difficulty: str = "expert"
     quarters: list[float] = field(default_factory=list)  # quarter-note times; beat lines stand in if empty
+    chart_id: str = ""  # identifies the chart for personal bests (see bests.py); empty: not recorded
 
     @property
     def duration(self) -> float:

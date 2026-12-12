@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .bests import chart_id
 from .chart import Note, Song
 
 SR = 44100
@@ -166,4 +167,6 @@ def demo_song(bpm: float = 140.0, seed: int = 7) -> Song:
         backing=np.ascontiguousarray(np.column_stack([backing, backing])),
         lead=np.ascontiguousarray(np.column_stack([lead, lead])),
         sample_rate=SR,
+        # The notes are the chart: a change to the generator starts its bests afresh.
+        chart_id="demo-" + chart_id(";".join(f"{n.time:.4f},{n.lane},{n.dur:.4f}" for n in notes).encode()),
     )
