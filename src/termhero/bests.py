@@ -8,7 +8,8 @@ the file also remembers which chart each song was last seen with: the song list 
 through that, without reading any charts.
 
 Score is the headline: a run is a new best when it scores higher. Accuracy and streak are kept
-as their own bests (they can come from different runs), and a full combo, once played, stays.
+as their own bests (they can come from different runs), and a flawless run (a full combo: no misses,
+streak never broken), once played, stays.
 """
 
 from __future__ import annotations

@@ -170,3 +170,14 @@ def demo_song(bpm: float = 140.0, seed: int = 7) -> Song:
         # The notes are the chart: a change to the generator starts its bests afresh.
         chart_id="demo-" + chart_id(";".join(f"{n.time:.4f},{n.lane},{n.dur:.4f}" for n in notes).encode()),
     )
+
+
+def fanfare() -> np.ndarray:
+    """A short major-arpeggio flourish for a new personal best: stereo float32 at SR."""
+    buf = np.zeros(int(1.6 * SR), np.float32)
+    for k, midi in enumerate((72, 76, 79, 84)):  # C E G C, a sixteenth apart
+        _add(buf, k * 0.075, _lead_note(midi, 0.16, False) * 0.5)
+    for midi in (84, 88, 91):  # then a ringing C major chord
+        _add(buf, 0.3, _lead_note(midi, 1.25, True) * _env(int(1.25 * SR), 0.005, 0.6) * 0.32)
+    buf *= 0.35
+    return np.repeat(buf[:, None], 2, axis=1)

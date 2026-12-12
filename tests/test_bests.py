@@ -312,7 +312,7 @@ def test_results_celebrate_a_new_best():
     assert c.bg[score_row][row.index("NEW") - 1] == ACCENT
     assert rows[score_row + 2].rstrip().endswith("new best")  # accuracy 97.1% beats 95.0%
     assert rows[score_row + 4].rstrip().endswith("new best")  # streak 50 beats 40
-    assert "FULL COMBO" not in row
+    assert "FLAWLESS" not in row
 
 
 def test_results_show_a_full_combo_and_the_best_to_beat():
@@ -323,8 +323,8 @@ def test_results_show_a_full_combo_and_the_best_to_beat():
     g.draw_results(c)
     rows = screen(c)
     i = next(i for i, r in enumerate(rows) if r.startswith("  SCORE"))
-    assert rows[i].split()[:3] == ["SCORE", "FULL", "COMBO"]
-    assert c.bg[i][rows[i].index("FULL") - 1] == PINK
+    assert rows[i].split()[:2] == ["SCORE", "FLAWLESS"]
+    assert c.bg[i][rows[i].index("FLAWLESS") - 1] == PINK
     assert rows[i].split()[-2:] == ["Best", "5,000"]
     assert "new best" not in "".join(rows)
 
@@ -342,9 +342,9 @@ def test_compact_results_fit_the_badges():
     g.bests.record("chart", "guitar", "expert", Best(1000, 100.0, 100))
     g.record_run("done")
     rows = results(g, 40, 16)
-    assert any(r.strip() == "NEW BEST    FULL COMBO   +234" for r in rows)
+    assert any(r.strip() == "NEW BEST    FLAWLESS   +234" for r in rows)
     g.record_run("done")  # same score again: the best to beat instead
-    assert any(r.strip() == "FULL COMBO" for r in results(g, 40, 16))
+    assert any(r.strip() == "FLAWLESS" for r in results(g, 40, 16))
 
 
 def library_game(w, h):
@@ -368,9 +368,9 @@ def test_song_list_shows_bests_in_a_column():
     _, rows = library_game(80, 24)
     assert any(r.rstrip().endswith("3 songs · bests on Guitar Expert") for r in rows)
     alpha, beta, gamma = (next(r for r in rows if name in r) for name in ("Alpha", "Beta", "Gamma"))
-    assert alpha.index("98.2%") + 5 == gamma.index("FC") + 2  # right-aligned in one column
+    assert alpha.index("98.2%") + 5 == gamma.index("✓") + 1  # right-aligned in one column
     assert alpha.index("Band") == beta.index("Band") == gamma.index("Band")  # artists stay aligned
-    assert "%" not in beta and "FC" not in beta
+    assert "%" not in beta and "✓" not in beta
 
 
 def test_song_list_shows_bests_for_the_current_track_only():
@@ -386,7 +386,7 @@ def test_song_list_shows_bests_for_the_current_track_only():
 def test_narrow_song_list_puts_the_best_in_place_of_the_charter():
     _, rows = library_game(40, 16)
     alpha, beta, gamma = (next(r for r in rows if name in r) for name in ("Alpha", "Beta", "Gamma"))
-    assert alpha.rstrip().endswith("98.2%") and gamma.rstrip().endswith("FC")
+    assert alpha.rstrip().endswith("98.2%") and gamma.rstrip().endswith("✓")
     assert beta.rstrip().endswith("3:20")
 
 
@@ -408,8 +408,8 @@ def test_track_picker_shows_the_best_for_the_selected_track(width, height):
     g.track_select(prepared)
     rows = screen(c)
     best_row = next(i for i, r in enumerate(rows) if r.strip().startswith("BEST"))
-    assert rows[best_row].split() == ["BEST", "FC", "99.9%", "·", "·"]
-    assert c.fg[best_row][rows[best_row].index("FC")] == ACCENT  # the selected difficulty
+    assert rows[best_row].split() == ["BEST", "✓", "99.9%", "·", "·"]
+    assert c.fg[best_row][rows[best_row].index("✓")] == ACCENT  # the selected difficulty
     assert any(r.strip() == "Best 312,450   ·   streak 214" for r in rows)
     if width >= 60:
         assert any("A      S      D      F      G" in r for r in rows)  # the fret preview still fits
@@ -448,7 +448,7 @@ def test_song_list_footer_shows_the_highlighted_songs_best():
     g.draw_song_select(c)
     rows = screen(c)
     i = next(i for i, r in enumerate(rows) if r.strip().startswith("Best 2"))
-    assert rows[i].strip() == "Best 2   ·   full combo   ·   streak 9   ·   Guitar Expert"
+    assert rows[i].strip() == "Best 2   ·   flawless   ·   streak 9   ·   Guitar Expert"
     assert c.fg[i][rows[i].index("Best")] == LILAC
     g.sel = 1  # never played: no footer
     c = Canvas(80, 24)
