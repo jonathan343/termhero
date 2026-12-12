@@ -23,7 +23,8 @@ def main() -> None:
 
     parser = _Parser(
         prog="termhero",
-        description="Terminal rhythm game. Plays Clone Hero songs (folders or .sng) and a built-in demo.",
+        description="A guitar rhythm game for your terminal. Comes with three songs and plays Clone Hero songs "
+        "(folders or .sng files).",
         epilog="Other commands: `termhero keytest` shows which key events your terminal reports.",
     )
     parser.add_argument(
@@ -36,6 +37,7 @@ def main() -> None:
     parser.add_argument("--no-kitty", action="store_true", help="force legacy tap-only input")
     parser.add_argument("--autoplay", action="store_true", help="hit every note automatically (debug)")
     parser.add_argument("--null-audio", action="store_true", help="silent null audio backend (debug)")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     args = parser.parse_args(argv)
     _require_tty()
 
@@ -88,6 +90,15 @@ def main() -> None:
         game.run()
     if game.save_error:
         print(f"termhero: {game.save_error}", file=sys.stderr)
+
+
+def _version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("termhero")
+    except PackageNotFoundError:  # running from a source tree that isn't installed
+        return "unknown"
 
 
 class _Parser(argparse.ArgumentParser):

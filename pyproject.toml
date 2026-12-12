@@ -1,20 +1,50 @@
 [project]
 name = "termhero"
 version = "0.1.0"
-description = "Add your description here"
+description = "A guitar rhythm game for your terminal, with support for Clone Hero songs."
 readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
 authors = [
     { name = "jonathan343", email = "jonathangee09@gmail.com" }
 ]
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
+keywords = [
+    "clone-hero",
+    "game",
+    "guitar",
+    "music",
+    "rhythm-game",
+    "terminal",
+    "tui",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Games/Entertainment",
+    "Topic :: Multimedia :: Sound/Audio",
+]
 dependencies = [
     "mido>=1.3.3",
     "miniaudio>=1.73",
     "numpy>=2.5.5",
     "soundfile>=0.14.0",
 ]
+
+[project.urls]
+"Changelog" = "https://github.com/jonathan343/termhero/blob/main/CHANGELOG.md"
+"Code" = "https://github.com/jonathan343/termhero"
+"Issue tracker" = "https://github.com/jonathan343/termhero/issues"
 
 [project.scripts]
 termhero = "termhero:main"

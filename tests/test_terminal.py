@@ -283,3 +283,13 @@ def test_external_sigint_during_setup_is_deferred_until_restored(pty, monkeypatc
     assert attrs(fd) == before
     assert "\x1b[<u" in written and written[-1].endswith("\x1b[?1049l")
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+def test_version_flag(monkeypatch, capsys):
+    import termhero
+
+    monkeypatch.setattr("sys.argv", ["termhero", "--version"])
+    with pytest.raises(SystemExit) as exc:
+        termhero.main()
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == "termhero 0.1.0"
