@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
@@ -32,12 +33,33 @@ class Note:
     err: float = 0.0  # press time - note time, seconds (positive = late)
     holding: bool = False  # sustain currently being held
     sustain_end_state: str = ""  # "", "done", "dropped"
+    scored_to: float = 0.0  # song time up to which this sustain has been scored
 
     def reset(self) -> None:
         self.state = PENDING
         self.err = 0.0
         self.holding = False
         self.sustain_end_state = ""
+        self.scored_to = 0.0
+
+
+MAX_RESOLUTION = 1 << 16  # ticks per quarter note; real charts use 192 or 480
+MAX_BEAT_LINES = 100_000  # hours of beats; stops a hostile end tick from exhausting memory
+MAX_OFFSET = 60.0  # seconds of chart offset/delay accepted
+MAX_CHART_SECONDS = 20 * 60  # notes later than this (or non-finite) are dropped
+
+
+def clean_notes(notes: list[Note]) -> list[Note]:
+    """Drop notes at non-finite or absurd times and clamp sustains, so huge ticks can't break the game."""
+    out = []
+    for n in notes:
+        if not (math.isfinite(n.time) and -MAX_OFFSET <= n.time <= MAX_CHART_SECONDS):
+            continue
+        if not math.isfinite(n.dur) or n.dur < 0:
+            n.dur = 0.0
+        n.dur = min(n.dur, MAX_CHART_SECONDS - n.time)
+        out.append(n)
+    return out
 
 
 class TempoMap:
@@ -49,9 +71,12 @@ class TempoMap:
         tempos: list[tuple[int, float]],
         time_sigs: list[tuple[int, int, int]] | None = None,
     ) -> None:
+        if not 0 < resolution <= MAX_RESOLUTION:
+            raise ValueError(f"invalid chart resolution {resolution}")
         self.resolution = resolution
         by_tick: dict[int, float] = {}
-        for tick, us in sorted(tempos):
+        # Sort by tick only (stable): with two changes on one tick, the later event wins.
+        for tick, us in sorted(tempos, key=lambda e: e[0]):
             if us > 0:
                 by_tick[tick] = us
         if 0 not in by_tick:
@@ -62,7 +87,8 @@ class TempoMap:
         for i in range(1, len(self.ticks)):
             self.secs.append(self.secs[-1] + (self.ticks[i] - self.ticks[i - 1]) * self.us[i - 1] / 1e6 / resolution)
         # (tick, numerator, denominator exponent); default 4/4.
-        sigs = {t: (n, d) for t, n, d in sorted(time_sigs or []) if n > 0}
+        # Denominator exponent 0..6 covers x/1 .. x/64; anything else is junk.
+        sigs = {t: (n, d) for t, n, d in sorted(time_sigs or [], key=lambda e: e[0]) if 0 < n <= 64 and 0 <= d <= 6}
         sigs.setdefault(0, (4, 2))
         self.time_sigs = [(t, *sigs[t]) for t in sorted(sigs)]
 
@@ -78,8 +104,11 @@ class TempoMap:
             step = self.resolution * 4 / (2**exp)
             k = 0
             tick = float(start)
-            while tick < stop:
-                lines.append((self.seconds(tick), k % num == 0))
+            while tick < stop and len(lines) < MAX_BEAT_LINES:
+                t = self.seconds(tick)
+                if not t <= MAX_CHART_SECONDS:  # also stops on inf/nan
+                    return lines
+                lines.append((t, k % num == 0))
                 tick += step
                 k += 1
         return lines

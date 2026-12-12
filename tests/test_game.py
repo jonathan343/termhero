@@ -33,7 +33,7 @@ def make_game(notes, kitty=True):
     g.last_press = [-1.0] * 6
     g.last_hit = [-1.0] * 6
     g.judgment = None
-    g.prev_now = -1e9
+    g.clock_floor = -1e9
     g.player = FakePlayer()
     return g
 
@@ -96,3 +96,311 @@ def test_calibrate_applies_mean_error():
         release(g, "a", i + 0.1)
     press(g, "c", 9.0)
     assert g.user_offset == pytest.approx(0.025)
+
+
+def test_persist_saves_only_changes():
+    saved = []
+    g = make_game([Note(1.0, 0)])
+    g.save_settings = saved.append
+    g.persist()
+    assert saved == []  # nothing changed
+    g.set_offset(0.042)
+    g.lookahead = 2.0
+    g.last_track = ("keys", "medium")
+    g.persist()
+    assert len(saved) == 1
+    assert (saved[0].offset_ms, saved[0].speed, saved[0].instrument, saved[0].difficulty) == (42.0, 2.0, "keys", "medium")
+    g.persist()
+    assert len(saved) == 1
+
+
+def test_persist_reports_save_errors():
+    def fail(_):
+        raise OSError("read-only file system")
+
+    g = make_game([Note(1.0, 0)])
+    g.save_settings = fail
+    g.set_offset(0.01)
+    g.persist()
+    assert "read-only" in g.message[0]
+
+
+def test_older_miss_is_processed_before_a_later_hit():
+    # Nine-note streak, then an unplayed note at 1.000 and a hit on another lane at 1.105.
+    notes = [Note(0.1 * i, 0) for i in range(9)] + [Note(1.0, 1), Note(1.1, 2)]
+    g = make_game(notes)
+    for i in range(9):
+        press(g, "a", 0.1 * i)
+    g.update(1.099)  # the frame before the miss window closes
+    press(g, "d", 1.105)
+    assert notes[9].state == MISSED
+    assert g.stats.streak == 1  # the miss reset the streak first, then the hit counted
+    assert g.player.lead_target == 1.0  # and the hit restored the lead
+    assert g.stats.score == 9 * 100 + 100  # the hit scored at x1, not x2
+
+
+def test_release_inside_grace_window_gets_the_completion_bonus():
+    def run(release_at, update_first):
+        g = make_game([Note(1.0, 0, dur=1.0)])
+        press(g, "a", 1.0)
+        if update_first:
+            g.update(2.01)
+        release(g, "a", release_at)
+        g.update(2.05)
+        return g.stats
+
+    early, late = run(2.001 - 0.05, False), run(2.001, True)
+    assert early.sustains_done == late.sustains_done == 1
+    assert early.score == pytest.approx(late.score, abs=40 * 0.06)  # bonus in both; only held time differs
+
+
+def test_sustain_scores_only_time_actually_held():
+    g = make_game([Note(1.0, 0, dur=2.0)])
+    g.update(0.2)  # long gap before the press, e.g. a rendering stall
+    press(g, "a", 1.0)
+    g.update(1.001)
+    assert g.stats.score == pytest.approx(100 + 40 * 0.001)
+    g.update(3.5)  # past the end: the final stretch is scored, plus the bonus
+    assert g.stats.score == pytest.approx(100 + 40 * 2.0 + 50)
+
+
+def test_modifier_change_mid_hold_still_releases_the_fret():
+    g = make_game([Note(1.0, 0, dur=2.0)])
+    press(g, "a", 1.0)
+    release(g, "ctrl+a", 1.5)  # Ctrl went down while A was held
+    assert 0 not in g.held
+    assert g.song.notes[0].sustain_end_state == "dropped"
+
+
+def test_audio_start_failure_returns_to_song_list(monkeypatch):
+    import termhero.game as game_module
+
+    closed = []
+
+    class BrokenPlayer:
+        def __init__(self, *a, **k):
+            self.user_offset = 0.0
+
+        def start(self):
+            raise RuntimeError("no output device")
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(game_module, "Player", BrokenPlayer)
+    g = make_game([Note(1.0, 0)])
+    g.player = None
+    assert g.play(g.song) == "error"
+    assert closed == [True] and g.player is None
+    assert "no output device" in g.message[0]
+
+
+def _score_with_update_at(update_at, events):
+    """Run the same events with one extra frame update at `update_at` (None = no extra frame)."""
+    # 8 taps, then the sustain head is hit 9 and the note at 2.005 is hit 10 (multiplier x2).
+    notes = [Note(0.1 * i, 0) for i in range(8)] + [Note(1.0, 1, dur=1.0), Note(2.005, 2)]
+    g = make_game(notes)
+    for i in range(8):
+        press(g, "a", 0.1 * i)
+    for kind, key, t in events:
+        if update_at is not None and t > update_at:
+            g.update(update_at)
+            update_at = None
+        (press if kind == "press" else release)(g, key, t)
+    g.update(3.0)
+    return g.stats
+
+
+def test_sustain_bonus_does_not_depend_on_frame_placement():
+    # Sustain ends at 2.000 while held; the tenth hit (raising the multiplier) comes at 2.005.
+    events = [("press", "s", 1.0), ("press", "d", 2.005), ("release", "s", 2.3)]
+    a = _score_with_update_at(2.000, events)
+    b = _score_with_update_at(2.010, events)
+    c = _score_with_update_at(None, events)
+    assert a.score == pytest.approx(b.score) == pytest.approx(c.score)
+    # Sustain completed at x1 before the multiplier rose: 8*100 + 100 + 40*1.0 + 50 + 70*2 (GREAT at x2).
+    assert a.score == pytest.approx(800 + 100 + 40 + 50 + 100 * 2)
+
+
+def test_release_settles_overdue_misses_first():
+    notes = [Note(0.1 * i, 0) for i in range(10)] + [Note(1.0, 1, dur=1.0), Note(1.85, 3)]
+    def run(update_before_release):
+        g = make_game(list(Note(n.time, n.lane, n.dur) for n in notes))
+        for i in range(10):
+            press(g, "a", 0.1 * i)
+        press(g, "s", 1.0)
+        if update_before_release:
+            g.update(1.99)
+        release(g, "s", 2.001)  # inside the grace window; the note at 1.85 was missed at 1.95
+        g.update(3.0)
+        return g.stats.score
+
+    assert run(True) == pytest.approx(run(False))
+
+
+def test_key_events_never_judge_earlier_than_settled_time():
+    g = make_game([Note(1.0, 0), Note(2.0, 1)])
+    g.update(g.song_time(1.2))  # frame at 1.2: the note at 1.0 is missed
+    g.player.song_time = lambda t=None: 1.09  # clock steps back after re-syncing
+    press(g, "a", 99.0)
+    assert g.song.notes[0].state == MISSED  # not resurrected as a hit
+    assert g.stats.ghosts == 1
+
+
+def test_duration_is_cached_after_short_sustains_become_taps(monkeypatch):
+    import termhero.game as game_module
+
+    class NullPlayer:
+        started = False
+        user_offset = 0.0
+
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("stop after setup")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(game_module, "Player", NullPlayer)
+    g = make_game([Note(3.0, 0, dur=0.1)])  # 0.1 s "sustain" becomes a tap
+    g.player = None
+    g.play(g.song)
+    first = g.duration
+    g.play(g.song)
+    assert first == g.duration == pytest.approx(4.0)
+    g.song.notes[0].dur = 4e-7  # rounds to 0 microseconds: still a tap, not a sustain
+    g.play(g.song)
+    assert g.song.notes[0].dur == 0.0
+
+
+def test_displayed_score_rounds_float_drift():
+    from termhero.game import format_score
+
+    g = make_game([Note(1.0, 0, dur=1.0)])
+    press(g, "a", 1.0)
+    for k in range(1, 61):
+        g.update(1.0 + k / 60)
+    assert format_score(g.stats.score) == "190"
+    assert format_score(189.9999999999999) == "190" and format_score(12345.4) == "12,345"
+
+
+def test_settings_from_the_cli_are_saved_even_if_nothing_else_changes():
+    from termhero.settings import Settings
+
+    saved = []
+    g = make_game([Note(1.0, 0)])
+    g.saved_settings = Settings()
+    g.save_settings = saved.append
+    g.user_offset, g.lookahead = 0.035, 1.2  # what --offset 35 --speed 1.2 set up
+    g.last_track = ("guitar", "expert")
+    g.persist()
+    assert saved == [Settings(offset_ms=35.0, speed=1.2)]
+    g.persist()
+    assert len(saved) == 1  # unchanged since: no second save
+
+
+def test_save_failure_is_kept_for_after_quitting():
+    from termhero.settings import Settings
+
+    def fail(s):
+        raise PermissionError("read-only")
+
+    g = make_game([Note(1.0, 0)])
+    g.saved_settings = Settings()
+    g.save_settings = fail
+    g.user_offset, g.lookahead, g.last_track = 0.05, 1.6, ("guitar", "expert")
+    g.persist()
+    assert g.save_error and "read-only" in g.save_error
+
+
+def test_offset_adjustments_stay_finite_and_in_range():
+    g = make_game([Note(1.0, 0)])
+    g.set_offset(5.0)
+    assert g.user_offset == 1.0
+    g.set_offset(float("nan"))
+    assert g.user_offset == 1.0
+
+
+def test_autoplay_settles_sustain_ends_before_later_hits():
+    def run(update_times):
+        notes = [Note(0.1 * i, 0) for i in range(8)] + [Note(1.0, 1, dur=1.0), Note(2.005, 2)]
+        g = make_game(notes)
+        g.autoplay = True
+        for t in [0.1 * i for i in range(8)] + [1.0, *update_times, 3.0]:
+            g.update(t)
+        return g.stats.score
+
+    assert run([2.000, 2.005]) == pytest.approx(run([2.005])) == pytest.approx(800 + 100 + 40 + 50 + 200)
+
+
+def test_sustain_is_cut_at_the_next_note_in_its_lane(monkeypatch):
+    import termhero.game as game_module
+
+    class NullPlayer:
+        started = False
+        user_offset = 0.0
+
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("stop after setup")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(game_module, "Player", NullPlayer)
+    notes = [Note(1.0, 0, dur=5.0), Note(1.0, 1, dur=5.0), Note(1.1, 1, dur=1.0), Note(2.0, 0)]
+    g = make_game(notes)
+    g.player = None
+    g.play(g.song)
+    # Lane 0 cut to 1 s; lane 1's first cut to 0.1 s, which is then a tap.
+    assert [round(n.dur, 9) for n in g.song.notes] == [1.0, 0.0, 1.0, 0.0]
+
+
+def test_score_is_exact_at_half_points_regardless_of_frame_rate():
+    from termhero.game import format_score
+
+    def held(fps):
+        g = make_game([Note(1.0, 0, dur=0.3125)])
+        press(g, "a", 1.0)
+        k = 1
+        while 1.0 + k / fps < 1.3125:
+            g.update(1.0 + k / fps)
+            k += 1
+        release(g, "a", 1.3125)
+        return g.stats.score
+
+    assert held(30) == held(60) == held(144) == 100 + 40 * 0.3125 + 50
+    assert format_score(held(30)) == "163"
+
+
+def test_exact_150ms_sustains_survive_float_subtraction(monkeypatch):
+    import termhero.game as game_module
+
+    class NullPlayer:
+        started = False
+        user_offset = 0.0
+
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("stop after setup")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(game_module, "Player", NullPlayer)
+    from termhero.formats.chartfile import parse_chart
+
+    # 100 BPM, resolution 480: notes every 120 ticks = exactly 150 ms, each held into the next.
+    text = "[Song]\n{\n Resolution = 480\n}\n[SyncTrack]\n{\n 0 = B 100000\n}\n[ExpertSingle]\n{\n"
+    text += "".join(f" {120 * i} = N 0 240\n" for i in range(40)) + "}\n"
+    notes = parse_chart(text).tracks[("guitar", "expert")]
+    g = make_game(notes)
+    g.player = None
+    g.play(g.song)
+    assert all(n.dur > 0 for n in g.song.notes[:-1])

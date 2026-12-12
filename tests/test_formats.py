@@ -146,3 +146,58 @@ def test_tempo_map_default_is_120bpm():
     tm = TempoMap(480, [])
     assert tm.seconds(960) == pytest.approx(1.0)
     assert np.isclose(tm.beat_lines(1920)[1][0], 0.5)
+
+
+def _wrap_track_in_raw_sysex(midi: bytes, start: bytes, end: bytes) -> bytes:
+    """Put raw F0..F7 events at the very start and end of the PART GUITAR track.
+
+    mido refuses to write data bytes above 0x7F, but real charts contain 0xFF.
+    """
+    import struct
+
+    data = bytearray(midi)
+    name_at = data.index(b"PART GUITAR")
+    track = data.rindex(b"MTrk", 0, name_at)
+    (length,) = struct.unpack(">I", data[track + 4 : track + 8])
+    eot = data.index(b"\x00\xff\x2f\x00", name_at)  # delta 0 + end-of-track meta
+    data[eot:eot] = b"\x00" + end
+    at = name_at + len(b"PART GUITAR")
+    data[at:at] = b"\x00" + start
+    data[track + 4 : track + 8] = struct.pack(">I", length + 2 + len(start) + len(end))
+    return bytes(data)
+
+
+def test_midi_all_difficulty_phrase_with_real_0xff_bytes():
+    start = bytes([0xF0, 0x08, 0x50, 0x53, 0, 0, 0xFF, 1, 1, 0xF7])
+    end = bytes([0xF0, 0x08, 0x50, 0x53, 0, 0, 0xFF, 1, 0, 0xF7])
+    base = _midi(sorted(_note(480, 60, 96) + _note(480, 60, 84) + _note(960, 60, 97), key=lambda e: e[0]))
+    data = _wrap_track_in_raw_sysex(base, start, end)
+    decoded = [m.data[4] for m in mido.MidiFile(file=__import__("io").BytesIO(data), clip=True).tracks[1] if m.type == "sysex"]
+    assert decoded == [0x7F, 0x7F]  # mido clips 0xFF to 0x7F, which the parser must accept
+    parsed = parse_midi(data)
+    assert [n.lane for n in parsed.tracks[("guitar", "expert")]] == [OPEN_LANE, 1]
+    assert [n.lane for n in parsed.tracks[("guitar", "hard")]] == [OPEN_LANE]
+
+
+def test_midi_all_difficulty_open_phrase_converts_every_difficulty():
+    start = mido.Message("sysex", data=[0x50, 0x53, 0, 0, 0x7F, 1, 1])  # as decoded from 0xFF by clip=True
+    end = mido.Message("sysex", data=[0x50, 0x53, 0, 0, 0x7F, 1, 0])
+    events = [(470, start)] + _note(480, 60, 96) + _note(480, 60, 84) + [(600, end)] + _note(960, 60, 96)
+    parsed = parse_midi(_midi(sorted(events, key=lambda e: e[0])))
+    assert [n.lane for n in parsed.tracks[("guitar", "expert")]] == [OPEN_LANE, 0]
+    assert [n.lane for n in parsed.tracks[("guitar", "hard")]] == [OPEN_LANE]
+
+
+def test_overlapping_open_phrases_merge():
+    from termhero.formats.midifile import _in_phrase, _merge_phrases
+
+    starts, ends = _merge_phrases([(100, 200), (0, 50), (150, 300), (300, 310)])
+    assert (starts, ends) == ([0, 100], [50, 310])
+    assert [_in_phrase(starts, ends, t) for t in (0, 49, 50, 99, 100, 309, 310)] == [True, True, False, False, True, True, False]
+
+
+def test_same_tick_tempo_changes_keep_file_order():
+    # 120 BPM then 240 BPM, both at tick 0: the later event wins.
+    assert TempoMap(480, [(0, 500000.0), (0, 250000.0)]).seconds(480) == pytest.approx(0.25)
+    assert TempoMap(480, [(0, 250000.0), (0, 500000.0)]).seconds(480) == pytest.approx(0.5)
+    assert TempoMap(480, [], [(0, 7, 3), (0, 3, 2)]).time_sigs == [(0, 3, 2)]

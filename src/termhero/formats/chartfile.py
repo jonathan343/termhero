@@ -10,7 +10,9 @@ Modifiers (5, 6) don't matter in tap mode, so they are skipped.
 
 from __future__ import annotations
 
-from ..chart import DIFFICULTIES, INSTRUMENTS, OPEN_LANE, Note, ParsedChart, TempoMap
+import math
+
+from ..chart import DIFFICULTIES, INSTRUMENTS, MAX_OFFSET, OPEN_LANE, Note, ParsedChart, TempoMap, clean_notes
 from . import decode_text
 
 _SECTION_TO_TRACK = {
@@ -52,6 +54,8 @@ def parse_chart(data: bytes | str) -> ParsedChart:
     try:
         offset = float(meta.get("offset", 0))
     except ValueError:
+        offset = 0.0
+    if not math.isfinite(offset) or abs(offset) > MAX_OFFSET:
         offset = 0.0
 
     tempos: list[tuple[int, float]] = []
@@ -99,7 +103,7 @@ def parse_chart(data: bytes | str) -> ParsedChart:
         if notes:
             raw_tracks[track] = notes
 
-    tracks = {key: _to_notes(tempo, notes) for key, notes in raw_tracks.items()}
+    tracks = {key: notes for key, raw in raw_tracks.items() if (notes := clean_notes(_to_notes(tempo, raw)))}
     return ParsedChart(tempo=tempo, tracks=tracks, end_tick=end_tick, metadata=meta, offset=offset)
 
 

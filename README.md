@@ -21,6 +21,8 @@ Default song folders (the ones that exist are scanned): `$TERMHERO_SONGS` (`:`-s
 
 Options: `--offset MS`, `--speed SECONDS`, `--no-kitty` (force tap-only), `--autoplay`, `--null-audio`.
 
+Your audio offset, note speed and last instrument/difficulty are saved to `~/.termhero/settings.json` (or `$TERMHERO_HOME/settings.json`) after each song and on quit. `--offset` and `--speed` override the saved values.
+
 ## Clone Hero songs
 
 Supported:
@@ -61,6 +63,7 @@ src/termhero/
   chart.py     format-agnostic model: Note, TempoMap, ParsedChart, Song
   library.py   song discovery, audio stem decoding/mixing, loading
   formats/     song.ini, .chart, .mid and .sng readers
+  settings.py  settings saved between runs
   synth.py     procedural demo song + chart
 tests/         pytest suite; helpers.py exports the demo song as .chart/.mid/.sng fixtures
 ```

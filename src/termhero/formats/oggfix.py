@@ -12,6 +12,9 @@ that is how Opus legitimately trims padding off the end of the stream.
 from __future__ import annotations
 
 import struct
+from array import array
+
+import numpy as np
 
 _CRC_TABLE = []
 for _i in range(256):
@@ -54,10 +57,22 @@ def is_ogg_opus(data: bytes) -> bool:
     return data[:4] == b"OggS" and b"OpusHead" in data[:512]
 
 
+MAX_PAGES = 1 << 20  # ~1M pages; real songs have a few thousand. Beyond this, don't repair.
+
+
 def repair_opus_granules(data: bytes) -> tuple[bytes, int]:
-    """Return (repaired stream, number of pages changed)."""
-    out = bytearray(data)
-    pages: list[tuple[int, int, int, int]] = []  # (offset, size, stored granule, computed granule)
+    """Return (repaired stream, number of pages changed).
+
+    A valid stream's granules sit at a constant offset from the packet-derived
+    sample count: zero normally, nonzero for a stream cropped from a longer one
+    (RFC 7845 4.5). Pages that disagree with the stream's common offset are
+    rewritten; a consistent stream is returned untouched, without copying.
+    Bookkeeping is a few compact arrays, and the copy is made only if needed.
+    """
+    offsets = array("q")  # page start
+    sizes = array("q")
+    stored = array("q")  # granule as written
+    computed = array("q")  # samples counted from packet TOCs up to the end of the page
     pos = 0
     packet_index = 0
     packet_len = 0  # bytes of the current packet seen so far (packets can span pages)
@@ -70,6 +85,8 @@ def repair_opus_granules(data: bytes) -> tuple[bytes, int]:
                 break
             pos = nxt
             continue
+        if len(offsets) >= MAX_PAGES:
+            return data, 0
         nseg = data[pos + 26]
         lacing = data[pos + 27 : pos + 27 + nseg]
         size = 27 + nseg + sum(lacing)
@@ -85,15 +102,49 @@ def repair_opus_granules(data: bytes) -> tuple[bytes, int]:
                     total += opus_packet_samples(head)
                 packet_index += 1
                 packet_len = 0
-        pages.append((pos, size, granule, total))
+        offsets.append(pos)
+        sizes.append(size)
+        stored.append(granule)
+        computed.append(total)
         pos += size
 
+    if not offsets:
+        return data, 0
+    st = np.frombuffer(stored, dtype=np.int64)
+    co = np.frombuffer(computed, dtype=np.int64)
+    # Pages that carry a granule, excluding the last (end trimming makes it legitimately smaller).
+    ok = (st != -1) & (co != 0)
+    ok[-1] = False
+    usable = np.flatnonzero(ok)
+    if not len(usable):
+        return data, 0
+    diffs = st[usable] - co[usable]
+    values, counts = np.unique(diffs, return_counts=True)
+    if len(values) == 1:
+        return data, 0
+    base = _pick_base(values[counts == counts.max()], stored[-1], computed[-1])
+
+    out = bytearray(data)
     changed = 0
-    for k, (offset, size, stored, computed) in enumerate(pages):
-        if stored == -1 or stored == computed or computed == 0 or k == len(pages) - 1:
-            continue
-        struct.pack_into("<q", out, offset + 6, computed)
+    for k in usable[diffs != base].tolist():
+        offset, size = offsets[k], sizes[k]
+        struct.pack_into("<q", out, offset + 6, computed[k] + base)
         struct.pack_into("<I", out, offset + 22, 0)
         struct.pack_into("<I", out, offset + 22, _ogg_crc(bytes(out[offset : offset + size])))
         changed += 1
     return bytes(out), changed
+
+
+def _pick_base(candidates: np.ndarray, last_stored: int, last_computed: int) -> int:
+    """Choose among equally common offsets. Offsets can't be negative (a granule can't count
+    fewer samples than precede it; cropping only adds). The last page is never rewritten
+    and may only be trimmed (granule <= its computed position), so prefer the offset that
+    explains it with the least trimming; failing that, the smallest offset."""
+    candidates = candidates[candidates >= 0]
+    if not len(candidates):
+        return 0
+    trims = last_computed + candidates - last_stored
+    valid = trims >= 0
+    if valid.any():
+        return int(candidates[valid][np.argmin(trims[valid])])
+    return int(candidates.min())

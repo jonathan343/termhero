@@ -29,9 +29,9 @@ def test_load_folder_decodes_and_resamples(tmp_path, demo, chart):
     prepared = prepare(entry)
     assert prepared.tracks == {("guitar", "expert"): len(demo.notes)}
     song = load(prepared, "guitar", "expert")
-    assert song.sample_rate == 44100
+    assert song.sample_rate == 48000  # the highest stem rate: stems are only upsampled
     assert song.lead is not None and song.lead.shape == song.backing.shape
-    assert abs(len(song.backing) - len(demo.backing)) < 44100 * 0.05  # opus pre-skip/padding tolerance
+    assert abs(len(song.backing) / 48000 - len(demo.backing) / 44100) < 0.05  # opus pre-skip/padding
     assert song.title == "Pentatonic Panic" and song.artist == "Test Band"
     assert np.abs(song.backing).max() <= 1.0
 
@@ -72,3 +72,16 @@ def test_missing_audio_is_a_clear_error(tmp_path, demo):
     (entry,), _ = scan([d])
     with pytest.raises(ValueError, match="no audio"):
         load(prepare(entry), "guitar", "expert")
+
+
+@pytest.mark.parametrize(
+    ("chart_offset", "ini_delay", "expected"),
+    [(0.25, "250", 0.25), (0.25, None, 0.25), (0.0, "-100", -0.1), (0.25, "nan", 0.25)],
+)
+def test_song_ini_delay_replaces_chart_offset(tmp_path, demo, chart_offset, ini_delay, expected):
+    d = helpers.write_folder(
+        tmp_path / "s", demo, stems="wav", ini_extra=f"delay = {ini_delay}\n" if ini_delay is not None else ""
+    )
+    (d / "notes.chart").write_text(helpers.chart_text(demo, offset=chart_offset))
+    (entry,), _ = scan([d])
+    assert prepare(entry).chart.offset == pytest.approx(expected)

@@ -32,6 +32,16 @@ def _sgr(fg: Color, bg: Color, bold: bool) -> str:
     return s
 
 
+
+def _is_control(ch: str) -> bool:
+    return ch < " " or "\x7f" <= ch < "\xa0"
+
+
+def printable(text: str) -> str:
+    """Replace C0/C1 control characters (ESC, BEL, CSI...) so text is safe to print to a terminal."""
+    return "".join("?" if _is_control(ch) else ch for ch in text)
+
+
 class Canvas:
     def __init__(self, w: int, h: int, bg: Color = None) -> None:
         self.w, self.h = w, h
@@ -43,6 +53,10 @@ class Canvas:
     def set(self, x: int, y: int, ch: str, fg: Color = None, bg: Color | bool = False, bold: bool = False) -> None:
         """bg=False keeps the existing background."""
         if 0 <= x < self.w and 0 <= y < self.h:
+            # Song titles etc. come from downloaded files: never pass C0/C1 control
+            # characters (ESC, BEL, CSI...) through to the terminal.
+            if _is_control(ch):
+                ch = "?"
             self.ch[y][x] = ch
             self.fg[y][x] = fg
             if bg is not False:
