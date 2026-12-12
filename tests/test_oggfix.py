@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+import io
+import struct
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+import helpers
+from termhero.formats.oggfix import _ogg_crc, opus_packet_samples, repair_opus_granules
+from termhero.library import _decode
+
+
+def _pages(data: bytes) -> list[tuple[int, int]]:
+    out, pos = [], 0
+    while pos < len(data):
+        nseg = data[pos + 26]
+        size = 27 + nseg + sum(data[pos + 27 : pos + 27 + nseg])
+        out.append((pos, size))
+        pos += size
+    return out
+
+
+def _bump_granule(data: bytes, page_index: int, delta: int) -> bytes:
+    d = bytearray(data)
+    off, size = _pages(data)[page_index]
+    (g,) = struct.unpack_from("<q", d, off + 6)
+    struct.pack_into("<q", d, off + 6, g + delta)
+    struct.pack_into("<I", d, off + 22, 0)
+    struct.pack_into("<I", d, off + 22, _ogg_crc(bytes(d[off : off + size])))
+    return bytes(d)
+
+
+@pytest.fixture(scope="module")
+def opus():
+    audio = np.random.default_rng(1).uniform(-0.3, 0.3, (48000 * 20, 2)).astype(np.float32)
+    return helpers.wav_bytes(audio, 48000, "OGG", "OPUS")
+
+
+def test_crc_matches_encoder(opus):
+    off, size = _pages(opus)[0]
+    page = bytearray(opus[off : off + size])
+    (stored,) = struct.unpack_from("<I", page, 22)
+    struct.pack_into("<I", page, 22, 0)
+    assert _ogg_crc(bytes(page)) == stored
+
+
+def test_clean_stream_is_untouched(opus):
+    assert repair_opus_granules(opus) == (opus, 0)
+
+
+def test_bad_granules_are_repaired_exactly(opus):
+    # Mimics real chart audio: mid-stream pages stamped 488 samples ahead.
+    n = len(_pages(opus))
+    broken = _bump_granule(_bump_granule(opus, n // 3, 488), 2 * n // 3, 488)
+    with pytest.raises(sf.LibsndfileError):
+        sf.read(io.BytesIO(broken))
+    fixed, changed = repair_opus_granules(broken)
+    assert changed == 2
+    assert fixed == opus
+
+
+def test_loader_recovers_from_bad_granules(opus):
+    broken = _bump_granule(opus, len(_pages(opus)) // 2, 488)
+    audio, rate = _decode(broken, None)
+    assert rate == 48000 and len(audio) == 48000 * 20
+
+
+def test_packet_durations():
+    assert opus_packet_samples(bytes([(31 << 3) | 0])) == 960  # CELT 20 ms, one frame
+    assert opus_packet_samples(bytes([(1 << 3) | 1])) == 1920  # SILK 20 ms, two frames
+    assert opus_packet_samples(bytes([(16 << 3) | 3, 6])) == 720  # CELT 2.5 ms, six frames

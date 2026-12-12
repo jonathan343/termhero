@@ -16,6 +16,7 @@ from .formats import strip_tags
 from .formats.chartfile import parse_chart
 from .formats.ini import ini_float, parse_ini
 from .formats.midifile import parse_midi
+from .formats.oggfix import is_ogg_opus, repair_opus_granules
 from .formats.sng import SngPackage
 
 AUDIO_EXTS = (".opus", ".ogg", ".mp3", ".wav", ".flac")
@@ -189,8 +190,21 @@ def prepare(entry: SongEntry) -> PreparedSong:
     return PreparedSong(entry, source, chart)
 
 
+def _read_audio(data: bytes) -> tuple[np.ndarray, int]:
+    try:
+        return sf.read(io.BytesIO(data), dtype="float32", always_2d=True)
+    except sf.LibsndfileError:
+        # Some chart audio has bad Ogg page granules that libsndfile rejects; fix and retry.
+        if not is_ogg_opus(data):
+            raise
+        fixed, changed = repair_opus_granules(data)
+        if not changed:
+            raise
+        return sf.read(io.BytesIO(fixed), dtype="float32", always_2d=True)
+
+
 def _decode(data: bytes, target_rate: int | None) -> tuple[np.ndarray, int]:
-    audio, rate = sf.read(io.BytesIO(data), dtype="float32", always_2d=True)
+    audio, rate = _read_audio(data)
     if audio.shape[1] == 1:
         audio = np.repeat(audio, 2, axis=1)
     elif audio.shape[1] > 2:
