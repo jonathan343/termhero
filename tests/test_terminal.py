@@ -354,3 +354,11 @@ def test_signal_taken_by_another_thread_during_restore_exits_after_it(pty, monke
     assert attrs(fd) == before
     assert written[-1].endswith("\x1b[?1049l")
     assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+
+
+def test_bracketed_paste_is_turned_on_and_off(pty):
+    fd, written = pty
+    with term.Terminal(fd=fd):
+        assert "\x1b[?2004h" in written and "\x1b[?2004l" not in "".join(written)
+    out = "".join(written)
+    assert out.index("\x1b[?2004l") < out.index("\x1b[?1049l")  # undone before leaving the screen

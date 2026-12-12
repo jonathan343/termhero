@@ -20,6 +20,8 @@ import time
 import tty
 from dataclasses import dataclass
 
+from .render import printable
+
 PRESS, REPEAT, RELEASE = "press", "repeat", "release"
 
 # Kitty progressive-enhancement flags: 1 disambiguate, 2 report event types,
@@ -33,11 +35,16 @@ _LEGACY_NAMES = {"\r": "enter", "\n": "enter", "\t": "tab", "\x7f": "backspace",
 _EVENT_KINDS = {1: PRESS, 2: REPEAT, 3: RELEASE}
 
 
+PASTE_START, PASTE_END = "\x1b[200~", "\x1b[201~"
+PASTE_TIMEOUT = 1.0  # a paste whose end marker hasn't arrived by then is taken as it is
+
+
 @dataclass(frozen=True)
 class KeyEvent:
     key: str
     kind: str
     t: float  # perf_counter() when the bytes were read
+    text: str = ""  # for key "paste": the pasted text (also what terminals send for a dropped file)
 
 
 class Input:
@@ -46,6 +53,7 @@ class Input:
         self.buf = ""
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self._esc_since: float | None = None
+        self._paste_since: float | None = None
         self.kitty_flags: int | None = None  # set when the terminal answers CSI ? u
         self.da_seen = False
 
@@ -77,7 +85,20 @@ class Input:
                 break
             self._esc_since = None
             nxt = buf[i + 1]
-            if nxt == "[":
+            if buf.startswith(PASTE_START, i):
+                # Bracketed paste: one event, so pasted letters are never taken as keys.
+                start = i + len(PASTE_START)
+                end = buf.find(PASTE_END, start)
+                if end < 0:
+                    if self._paste_since is None:
+                        self._paste_since = now
+                    if now - self._paste_since <= PASTE_TIMEOUT:
+                        break  # wait for the rest
+                    end = n  # the end marker never came: don't hold input hostage
+                self._paste_since = None
+                events.append(KeyEvent("paste", PRESS, now, buf[start:end]))
+                i = min(n, end + len(PASTE_END))
+            elif nxt == "[":
                 j = i + 2
                 while j < n and "0" <= buf[j] <= "?":
                     j += 1
@@ -181,6 +202,7 @@ class Terminal:
         self.use_kitty = use_kitty
         self.kitty = False
         self._alt_active = False
+        self._paste_active = False
         self._saved = None
         self._old_handlers: dict[int, object] = {}
         self._defer = False  # the signal handler records instead of raising
@@ -204,6 +226,8 @@ class Terminal:
             if self.input.probe_kitty() and self.use_kitty:
                 _write(f"\x1b[>{KITTY_FLAGS}u")
                 self.kitty = True
+            _write("\x1b[?2004h")  # bracketed paste
+            self._paste_active = True
             self._defer = False
             if self._deferred_signal is not None:  # no call in between: the handler can't run here
                 raise _exit_for(self._deferred_signal)
@@ -230,6 +254,9 @@ class Terminal:
         blocked = self._block_signals()
         try:
             try:
+                if self._paste_active:
+                    self._paste_active = False
+                    _write_quietly("\x1b[?2004l")
                 if self.kitty:
                     self.kitty = False
                     _write_quietly("\x1b[<u")
@@ -336,6 +363,7 @@ def keytest(use_kitty: bool = True) -> None:
             for ev in term.input.read(0.5):
                 dt = (ev.t - last) * 1000
                 last = ev.t
-                _write(f"  {ev.kind:<8} {ev.key!r:<12} +{dt:7.1f} ms\r\n")
+                text = f"  {printable(ev.text)[:60]!r}" if ev.key == "paste" else ""
+                _write(f"  {ev.kind:<8} {ev.key!r:<12} +{dt:7.1f} ms{text}\r\n")
                 if ev.kind == PRESS and ev.key in ("q", "ctrl+c"):
                     return

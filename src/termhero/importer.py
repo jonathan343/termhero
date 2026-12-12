@@ -9,12 +9,14 @@ staging folder, skips links, and caps how much it will write.
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import stat
 import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlsplit
 
 from .chart import DIFFICULTIES, INSTRUMENTS
 from .library import MAX_AUDIO_FILE, PreparedSong, SongEntry, find_stems, prepare, scan, songs_home
@@ -24,6 +26,7 @@ MAX_ARCHIVE_FILES = 10_000
 MAX_ARCHIVE_BYTES = 4 << 30  # total written while extracting one archive
 SKIPPED_ARCHIVE_PARTS = {"__MACOSX", ".DS_Store", "Thumbs.db"}
 OTHER_ARCHIVES = (".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz")
+ALREADY_ADDED = "already in your library"
 
 
 @dataclass
@@ -31,6 +34,36 @@ class Report:
     added: list[tuple[PreparedSong, Path]] = field(default_factory=list)
     skipped: list[tuple[str, str]] = field(default_factory=list)  # (song or file, reason)
     errors: list[str] = field(default_factory=list)  # inputs that couldn't be read at all
+
+
+def paths_from_text(text: str) -> list[Path]:
+    """Paths typed or pasted into the game: what terminals send when files are dropped on them.
+
+    Terminals differ: most escape spaces with backslashes or quote each path, some send file://
+    URLs, and some put each file on its own line. A line that is itself an existing path wins,
+    so a path with unescaped spaces still works.
+    """
+    paths = []
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        whole = _as_path(line)
+        if whole.exists():
+            paths.append(whole)
+            continue
+        try:
+            words = shlex.split(line)
+        except ValueError:  # an unmatched quote
+            words = [line]
+        paths.extend(_as_path(w) for w in words)
+    return paths
+
+
+def _as_path(s: str) -> Path:
+    if s.startswith("file://"):
+        s = unquote(urlsplit(s).path)
+    return Path(s).expanduser()
 
 
 def add(paths: list[Path], dest: Path | None = None, replace: bool = False) -> Report:
@@ -170,7 +203,7 @@ def _add_one(entry: SongEntry, staging: Path, dest: Path, replace: bool, report:
     final = dest / (_folder_name(entry) + (".sng" if entry.kind == "sng" else ""))
     if final.exists() or final.is_symlink():
         if not replace:
-            report.skipped.append((label, "already in your library (add --replace to update it)"))
+            report.skipped.append((label, ALREADY_ADDED))
             return
         # Move the old copy aside first, and put it back if the new one can't be moved in.
         old = Path(tempfile.mkdtemp(dir=staging, prefix="old-")) / "song"
@@ -226,10 +259,11 @@ def print_report(report: Report, dest: Path) -> int:
         print(f"Skipped {len(report.skipped)}:")
         width = min(32, max(len(printable(name)) for name, _ in report.skipped))
         for name, reason in report.skipped:
-            print(f"  {printable(name)[:width]:<{width}}  {printable(reason)}")
+            hint = " (add --replace to update it)" if reason == ALREADY_ADDED else ""
+            print(f"  {printable(name)[:width]:<{width}}  {printable(reason)}{hint}")
     for err in report.errors:
         print(f"termhero: {printable(err)}")
     if n:
         print("\nRun termhero to play.")
-    already = all("already in your library" in reason for _, reason in report.skipped)
+    already = all(reason == ALREADY_ADDED for _, reason in report.skipped)
     return 0 if n or (report.skipped and already and not report.errors) else 1

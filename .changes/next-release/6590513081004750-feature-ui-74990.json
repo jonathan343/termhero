@@ -1,0 +1,5 @@
+{
+  "type": "feature",
+  "category": "ui",
+  "description": "Add songs from the song list: drop a .sng file, .zip archive or song folder onto the terminal, or press A and type a path. Pasted text no longer acts as key presses."
+}

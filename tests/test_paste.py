@@ -1,0 +1,140 @@
+"""Pasting and dropping files: bracketed paste input, path parsing, and adding songs from the song list."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import helpers
+import pytest
+from test_game import make_game
+
+from termhero.game import ACCENT, ERROR, LILAC
+from termhero.importer import paths_from_text
+from termhero.library import SongEntry
+from termhero.render import Canvas
+from termhero.term import PASTE_TIMEOUT, Input
+
+
+def parse(*chunks: str, gap: float = 0.0) -> list[tuple[str, str]]:
+    inp = Input(-1)
+    events, now = [], 0.0
+    for chunk in chunks:
+        inp.buf += chunk
+        events += inp._parse(now)
+        now += gap
+    return [(e.key, e.text) for e in events]
+
+
+def test_a_paste_is_one_event_and_its_letters_are_not_keys():
+    assert parse("x\x1b[200~quit\r\nq\x1b[201~a") == [("x", ""), ("paste", "quit\r\nq"), ("a", "")]
+
+
+def test_a_paste_split_across_reads_waits_for_its_end():
+    assert parse("\x1b[20", "0~/tmp/My So", "ng.sng\x1b[2", "01~") == [("paste", "/tmp/My Song.sng")]
+
+
+def test_a_paste_without_an_end_marker_doesnt_block_input():
+    events = parse("\x1b[200~/tmp/a.zip", "", "", gap=PASTE_TIMEOUT * 0.6)
+    assert events == [("paste", "/tmp/a.zip")]
+    assert parse("\x1b[200~/tmp/a.zip") == []  # still within the timeout: keep waiting
+
+
+def test_paths_from_text_handles_what_terminals_send(tmp_path, monkeypatch):
+    spaced = tmp_path / "My Song.zip"
+    spaced.write_bytes(b"")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    p = str(tmp_path)
+    assert paths_from_text(f"{p}/My\\ Song.zip {p}/b.sng") == [spaced, tmp_path / "b.sng"]  # Terminal, iTerm2
+    assert paths_from_text(f"'{p}/My Song.zip' '{p}/b.sng'") == [spaced, tmp_path / "b.sng"]  # quoted
+    assert paths_from_text(f"file://{p}/My%20Song.zip\r\nfile://{p}/b.sng\n") == [spaced, tmp_path / "b.sng"]
+    assert paths_from_text(f"  {p}/My Song.zip  ") == [spaced]  # typed with plain spaces
+    assert paths_from_text("~/My\\ Song.zip") == [spaced]
+    assert paths_from_text("'unclosed") == [Path("'unclosed")]
+    assert paths_from_text(" \n ") == []
+
+
+@pytest.fixture
+def game(tmp_path, monkeypatch):
+    monkeypatch.setenv("TERMHERO_HOME", str(tmp_path / "home"))
+    g = make_game([])
+    g.term.size = (80, 24)
+    g.draw_busy = lambda *args, **kwargs: None
+    demo = SongEntry(None, "demo", "Pentatonic Panic", "termhero (generated demo)")
+    g.entries = [demo, SongEntry(Path("/x"), "folder", "Zebra", "Zed")]
+    return g
+
+
+def paste(g, text: str) -> None:
+    g.pasted = text
+    g.song_select_key("paste")
+
+
+def type_keys(g, text: str) -> None:
+    for ch in text:
+        g.song_select_key("space" if ch == " " else ch)
+
+
+def screen(g, w: int = 80, h: int = 24) -> list[str]:
+    c = Canvas(w, h)
+    g.draw_song_select(c)
+    return ["".join(row) for row in c.ch]
+
+
+def test_dropping_a_file_on_the_song_list_adds_it(tmp_path, game):
+    song = helpers.write_folder(tmp_path / "Downloads" / "My Song", helpers.song(), stems="wav")
+    paste(game, str(song).replace(" ", "\\ "))
+    assert game.adding
+    assert any("+ " in r and "My\\ Song▏" in r and "ADD SONGS" in r for r in screen(game))
+    game.song_select_key("enter")
+    assert not game.adding
+    assert [e.name for e in game.entries] == ["Pentatonic Panic", "Pentatonic Panic", "Zebra"]
+    assert game.entries[game.sel].artist == "Test Band"
+    assert game.message[:2] == ("Added 1 song", ACCENT)
+    assert (tmp_path / "home" / "songs" / "Test Band - Pentatonic Panic").is_dir()
+    assert any("~" in d or "home" in d for d in game.song_dirs)
+
+    paste(game, str(song))
+    game.song_select_key("enter")
+    assert game.message[:2] == ("Pentatonic Panic: already in your library", LILAC)
+    assert len(game.entries) == 3
+
+
+def test_a_key_opens_a_prompt_for_typing_a_path(tmp_path, game):
+    game.song_select_key("a")
+    rows = screen(game)
+    assert any("drop a .sng, .zip or song folder here" in r and "ADD SONGS" in r for r in rows)
+    assert "Enter add" in rows[-2] and "Esc cancel" in rows[-2]
+    type_keys(game, "/nowhere/q.zip")  # q and / are text here, not quit and search
+    game.song_select_key("backspace")
+    assert game.add_text == "/nowhere/q.zi"
+    game.song_select_key("enter")
+    assert game.message[:2] == ("/nowhere/q.zi: not found", ERROR)
+    game.song_select_key("a")
+    type_keys(game, "~/q.zip")
+    game.song_select_key("enter")
+    assert game.message[0] == "~/q.zip: not found"
+
+    game.song_select_key("a")
+    type_keys(game, "abc")
+    game.song_select_key("escape")
+    assert not game.adding and game.add_text == "" and game.message[1] == ERROR  # nothing new happened
+
+
+def test_a_paste_while_searching_goes_into_the_query(game):
+    game.song_select_key("/")
+    paste(game, "Zeb\x1b[31m\nra")
+    assert not game.adding and game.query == "Zeb?[31m ra"
+    game.query = "Ze"
+    paste(game, "bra")
+    assert game.query == "Zebra" and [e.name for e in game.filtered] == ["Zebra"]
+
+
+def test_add_hint_and_empty_library_tip_fit_every_width(game):
+    game.entries = game.entries[:1]
+    wide = screen(game, 80, 24)
+    assert "A add" in wide[-2] and any("Press A to add Clone Hero songs" in r for r in wide)
+    narrow = screen(game, 40, 16)
+    assert "A add" not in narrow[-1] and "Q quit" in narrow[-1]
+    assert any("Press A to add songs" in r for r in narrow)
+    game.adding, game.add_text = True, "/a/very/long/path/" * 10
+    assert any(r.rstrip().endswith("ADD SONGS") and "path/▏" in r for r in screen(game, 40, 16))
