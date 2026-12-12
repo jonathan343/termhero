@@ -6,12 +6,12 @@ A terminal rhythm game spike. It exists to test the risky parts before building 
 2. **Key press and release in the terminal**: kitty keyboard protocol, with a tap-only fallback (`term.py`).
 3. **Smooth note highway in a terminal**: eighth-block sub-cell rendering, diff-only redraws, synchronized output (`render.py`, `game.py`).
 
-It plays Clone Hero songs plus a built-in demo song. The demo is generated in code (`synth.py`), so its music and chart are in sync by construction and need no download.
+It ships with three songs (see [Built-in songs](#built-in-songs)), plays Clone Hero songs, and has a generated demo song. The demo is made in code (`synth.py`), so its music and chart are in sync by construction.
 
 ## Run
 
 ```sh
-uv run termhero                 # song list: demo + songs from the default folders
+uv run termhero                 # song list: built-in songs, the demo, and songs from the default folders
 uv run termhero ~/Songs x.sng   # or point it at song folders, .sng files, or directories of them
 uv run termhero keytest         # see exactly which key events your terminal sends
 uvx --from . termhero           # the eventual `uvx termhero` experience
@@ -29,11 +29,22 @@ Supported:
 
 - Song folders with `notes.chart` or `notes.mid`, `song.ini`, and audio stems (`song`, `guitar`, `bass`, `rhythm`, `keys`, `drums[_1-4]`, `vocals[_1-2]`, `crowd` as `.opus`, `.ogg`, `.mp3`, `.wav` or `.flac`).
 - `.sng` single-file packages.
+- Original Frets on Fire songs, whose MIDI guitar track has no part name.
 - 5-fret Guitar, Bass, Rhythm, Guitar Co-op and Keys, on every difficulty. Open notes are played with the space bar.
 - Tempo and time-signature changes, `song.ini` `delay` and `.chart` `Offset`, and the `.mid` sustain cutoff (including `sustain_cutoff_threshold`).
 - The instrument's own stem (for example `guitar.ogg` for Guitar) is muted when you miss.
 
 Not yet supported: drums, 6-fret, star power, HOPO/tap rules (every note is pressed), and zipped songs (extract them first).
+
+## Built-in songs
+
+| Song | Artist | Difficulties |
+| --- | --- | --- |
+| War of Freedom | Sectoid | Easy, Medium, Hard, Expert |
+| Escape from Chaosland | Sectoid | Easy, Medium, Hard, Expert |
+| Metal Madness | Sectoid | Easy, Medium, Hard, Expert |
+
+The songs, performances and charts are Copyright (c) 2006/2007 Carlos Viola Iborra (Sectoid), released for Frets on Fire under the MIT license (via Debian's `fretsonfire-songs-sectoid` package). Each song folder in `src/termhero/songs/` keeps the license. For termhero the Easy charts were generated from Medium and the metadata tidied; the audio is unchanged. `scripts/bundle_sectoid.py` rebuilds them from the original pack.
 
 ## Controls
 

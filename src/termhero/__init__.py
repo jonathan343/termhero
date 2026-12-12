@@ -40,7 +40,7 @@ def main() -> None:
     _require_tty()
 
     from .game import Game
-    from .library import SongEntry, default_song_dirs, scan
+    from .library import BUNDLED_SONGS, SongEntry, bundled_songs, default_song_dirs, scan
     from .render import printable
     from .settings import Settings, settings_path
     from .synth import demo_song
@@ -54,6 +54,7 @@ def main() -> None:
     if dirs:
         print(f"scanning {printable(', '.join(str(d) for d in dirs))}…", flush=True)
     entries, errors = scan(dirs)
+    entries = [e for e in entries if BUNDLED_SONGS not in (e.path.parents if e.path else ())]
     demo = SongEntry(path=None, kind="demo", name="Pentatonic Panic", artist="termhero (generated demo)")
     home = str(Path.home())
     shown = [str(d).replace(home, "~", 1) for d in dirs]
@@ -74,7 +75,7 @@ def main() -> None:
     with Terminal(use_kitty=not args.no_kitty) as term:
         game = Game(
             term,
-            [demo, *entries],
+            [*bundled_songs(), demo, *entries],
             demo=demo_song,
             song_dirs=shown,
             scan_errors=errors,

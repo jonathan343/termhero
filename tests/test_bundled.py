@@ -1,0 +1,34 @@
+"""The songs shipped with termhero must be found, playable on every difficulty, and licensed."""
+
+from __future__ import annotations
+
+from termhero.library import BUNDLED_SONGS, bundled_songs, prepare
+
+
+def test_bundled_songs_are_found_in_order():
+    songs = bundled_songs()
+    assert [s.name for s in songs] == ["War of Freedom", "Escape from Chaosland", "Metal Madness"]
+    assert all(s.builtin and s.artist == "Sectoid" for s in songs)
+
+
+def test_bundled_songs_have_every_guitar_difficulty():
+    for song in bundled_songs():
+        tracks = prepare(song).tracks
+        assert {d for (i, d) in tracks if i == "guitar"} == {"easy", "medium", "hard", "expert"}, song.name
+
+
+def test_easy_charts_are_three_lanes_and_sparser_than_medium():
+    for song in bundled_songs():
+        chart = prepare(song).chart
+        easy, medium = chart.tracks[("guitar", "easy")], chart.tracks[("guitar", "medium")]
+        assert {n.lane for n in easy} <= {0, 1, 2}
+        assert len(easy) < len(medium)
+        assert min(b.time - a.time for a, b in zip(easy, easy[1:])) >= 0.3
+
+
+def test_every_bundled_song_carries_its_license():
+    folders = [p for p in BUNDLED_SONGS.iterdir() if p.is_dir()]
+    assert len(folders) == 3
+    for folder in folders:
+        text = " ".join((folder / "LICENSE").read_text().split())
+        assert "Carlos Viola Iborra" in text and "Permission is hereby granted" in text
