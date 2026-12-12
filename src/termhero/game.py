@@ -18,7 +18,7 @@ from .library import PreparedSong, SongEntry, load, prepare, scan, songs_home
 from .render import LEFT, LOWER, Canvas, Color, Presenter, printable
 from .settings import OFFSET_LIMIT_MS, Settings
 from .synth import SR as FANFARE_SR
-from .synth import fanfare
+from .synth import celebration
 from .term import PRESS, RELEASE, REPEAT, KeyEvent, Terminal
 
 LANE_KEYS = ["a", "s", "d", "f", "g", "space"]  # index 5 = open notes
@@ -1449,6 +1449,7 @@ class Game:
     VOLLEYS = 5  # the bursts go off this many times, each volley in new places
     VOLLEY_GAP = 1.6  # seconds between volleys
     SPARK_LIFE = 1.4
+    FANFARES = 5  # the fanfare plays with this many volleys (every one), back to back
     FIREWORKS = (VOLLEYS - 1) * VOLLEY_GAP + BURSTS[-1][0] + SPARK_LIFE  # seconds of fireworks after the count lands
 
     @property
@@ -1461,10 +1462,20 @@ class Game:
         if not self.celebrating:
             return
         try:  # timed to land with the count; a missing device just means a silent celebration
-            self.fanfare = Player(fanfare(), None, FANFARE_SR, lead_in=self.COUNT_UP, null_backend=self.null_audio)
+            sound = self.celebration_sound()
+            self.fanfare = Player(sound, None, FANFARE_SR, lead_in=self.COUNT_UP, null_backend=self.null_audio)
             self.fanfare.start()
         except Exception:
             self.stop_fanfare()
+
+    @classmethod
+    def celebration_sound(cls):
+        """The fanfare with each of the first volleys, and a pop as each burst goes off. Made once."""
+        if not hasattr(cls, "_celebration_sound"):
+            pops = tuple(v * cls.VOLLEY_GAP + d for v in range(cls.VOLLEYS) for d, _, _ in cls.BURSTS)
+            fanfares = tuple(v * cls.VOLLEY_GAP for v in range(cls.FANFARES))  # one per volley, as long as a volley
+            cls._celebration_sound = celebration(fanfares, pops)
+        return cls._celebration_sound
 
     def stop_fanfare(self) -> None:
         if self.fanfare is not None:

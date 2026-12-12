@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from test_bests import finished_game, screen
 
@@ -9,7 +10,7 @@ import termhero.game as game_module
 from termhero.bests import Best
 from termhero.game import ACCENT, INK, TEXT
 from termhero.render import LOWER, Canvas
-from termhero.synth import SR, fanfare
+from termhero.synth import SR, celebration, fanfare
 
 
 @pytest.fixture
@@ -138,10 +139,22 @@ def test_no_sound_device_means_a_silent_celebration(clock, players):
     assert g.fanfare is None and g.message is None
 
 
-def test_fanfare_is_short_quiet_stereo():
-    audio = fanfare()
-    assert audio.shape[1] == 2 and len(audio) < 2 * SR
+def test_the_sound_is_a_fanfare_per_volley_and_a_pop_for_every_burst():
+    g = game_module.Game
+    audio = g.celebration_sound()
+    assert audio.shape[1] == 2 and audio.dtype == np.float32
     assert 0.05 < abs(audio).max() <= 0.5
+    assert len(fanfare()) == pytest.approx(g.VOLLEY_GAP * SR, abs=1)  # back to back, one per volley
+    for v in range(g.FANFARES):  # the opening run plays again with each volley
+        start = int(v * g.VOLLEY_GAP * SR)
+        assert abs(audio[start : start + int(0.07 * SR)]).max() > 0.1
+    fanfares = tuple(v * g.VOLLEY_GAP for v in range(g.FANFARES))
+    pops = [v * g.VOLLEY_GAP + d for v in range(g.VOLLEYS) for d, _, _ in g.BURSTS]
+    plain = celebration(fanfares, ())
+    for t in pops:  # every burst adds its pop
+        a, b = int(t * SR), int((t + 0.1) * SR)
+        assert abs(audio[a:b, 0] - plain[a:b, 0]).max() > 0.01
+    assert abs(audio[-int(0.05 * SR) :]).max() < 0.01  # and it ends faded out, not cut off
 
 
 def test_after_the_fireworks_the_badges_shine_and_sparks_twinkle_while_the_results_are_up(clock, players):

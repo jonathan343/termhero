@@ -173,11 +173,46 @@ def demo_song(bpm: float = 140.0, seed: int = 7) -> Song:
 
 
 def fanfare() -> np.ndarray:
-    """A short major-arpeggio flourish for a new personal best: stereo float32 at SR."""
+    """A short major-arpeggio flourish for a new personal best: mono float32 at SR, 1.6 s."""
     buf = np.zeros(int(1.6 * SR), np.float32)
     for k, midi in enumerate((72, 76, 79, 84)):  # C E G C, a sixteenth apart
         _add(buf, k * 0.075, _lead_note(midi, 0.16, False) * 0.5)
     for midi in (84, 88, 91):  # then a ringing C major chord
         _add(buf, 0.3, _lead_note(midi, 1.25, True) * _env(int(1.25 * SR), 0.005, 0.6) * 0.32)
-    buf *= 0.35
-    return np.repeat(buf[:, None], 2, axis=1)
+    return buf * 0.35
+
+
+def firework_pop(rng: np.random.Generator) -> np.ndarray:
+    """A soft thump with a short crackle: mono float32 at SR, quiet next to the fanfare."""
+    n = int(0.45 * SR)
+    t = np.arange(n) / SR
+    thump_hz = rng.uniform(70, 120)
+    thump = np.sin(2 * np.pi * thump_hz * t * (1 - 0.4 * t)) * np.exp(-t * 28)
+    noise = rng.standard_normal(n)
+    noise = np.convolve(noise, np.ones(6) / 6, mode="same")  # take the hiss off
+    burst = noise * np.exp(-t * 40) * 0.5
+    crackle = np.zeros(n)
+    for _ in range(rng.integers(6, 12)):  # sparse clicks as the sparks spread
+        i = int(rng.uniform(0.04, 0.4) * SR)
+        crackle[i : i + 60] += rng.standard_normal(min(60, n - i)) * np.exp(-(i / SR) * 6) * 0.6
+    return ((thump + burst + crackle) * 0.06).astype(np.float32)
+
+
+def celebration(fanfares: tuple[float, ...], pops: tuple[float, ...]) -> np.ndarray:
+    """The fanfare at each time in fanfares and a pop at each time in pops (seconds): stereo float32 at SR."""
+    fan = fanfare()
+    rng = np.random.default_rng(11)
+    end = max(max(fanfares, default=0) + len(fan) / SR, max(pops, default=0) + 0.5)
+    buf = np.zeros(int(end * SR) + 1, np.float32)
+    for t in fanfares:
+        _add(buf, t, fan)
+    out = np.zeros((len(buf), 2), np.float32)
+    out[:, 0] = out[:, 1] = buf
+    for t in pops:  # each pop a little left or right, like the bursts on screen
+        pop = firework_pop(rng)
+        pan = rng.uniform(-0.6, 0.6)
+        i = int(t * SR)
+        j = min(len(buf), i + len(pop))
+        out[i:j, 0] += pop[: j - i] * (1 - pan) / 2 * 2
+        out[i:j, 1] += pop[: j - i] * (1 + pan) / 2 * 2
+    return out
