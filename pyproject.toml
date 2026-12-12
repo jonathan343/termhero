@@ -24,10 +24,29 @@ requires = ["uv_build>=0.13.0,<0.14.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
-dev = [
+lint = [
+    "ruff>=0.15.0",
+]
+test = [
     "pytest>=9.2.0",
+]
+dev = [
+    {include-group = "lint"},
+    {include-group = "test"},
 ]
 
 [tool.pytest.ini_options]
 pythonpath = ["tests"]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+]

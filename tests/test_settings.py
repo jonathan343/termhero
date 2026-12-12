@@ -23,7 +23,9 @@ def test_missing_or_corrupt_file_gives_defaults(tmp_path):
 
 def test_bad_values_are_ignored_or_clamped(tmp_path):
     p = tmp_path / "s.json"
-    p.write_text(json.dumps({"offset_ms": "lots", "speed": 99, "instrument": "drums", "difficulty": "hard", "extra": 1}))
+    p.write_text(
+        json.dumps({"offset_ms": "lots", "speed": 99, "instrument": "drums", "difficulty": "hard", "extra": 1})
+    )
     assert Settings.load(p) == Settings(offset_ms=0.0, speed=4.0, instrument="guitar", difficulty="hard")
     p.write_text(json.dumps({"offset_ms": True, "speed": 1}))
     assert Settings.load(p) == Settings(offset_ms=0.0, speed=1.0)

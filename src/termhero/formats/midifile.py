@@ -40,7 +40,7 @@ def parse_midi(data: bytes, sustain_cutoff: int | None = None) -> ParsedChart:
     if not any(instruments) and (fallback := _frets_on_fire_guitar_track(mid)) is not None:
         instruments[fallback] = "guitar"
 
-    for track, inst in zip(mid.tracks, instruments):
+    for track, inst in zip(mid.tracks, instruments, strict=True):
         tick = 0
         active: dict[int, int] = {}
         notes: list[tuple[int, int, int]] = []  # (start, end, pitch)
@@ -86,7 +86,9 @@ def parse_midi(data: bytes, sustain_cutoff: int | None = None) -> ParsedChart:
     for inst, (notes, enhanced_opens, sysex_open) in parsed_tracks.items():
         for diff in DIFFICULTIES:
             green = _GREEN[diff]
-            starts, ends = _merge_phrases([(s, e) for d, s, e in sysex_open if d == _SYSEX_DIFF[diff] or d in _SYSEX_ALL])
+            starts, ends = _merge_phrases(
+                [(s, e) for d, s, e in sysex_open if d == _SYSEX_DIFF[diff] or d in _SYSEX_ALL]
+            )
             out: set[tuple[int, int, int]] = set()
             for start, end, pitch in notes:
                 lane = pitch - green

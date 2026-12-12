@@ -16,9 +16,7 @@ from ..chart import DIFFICULTIES, INSTRUMENTS, MAX_OFFSET, OPEN_LANE, Note, Pars
 from . import decode_text
 
 _SECTION_TO_TRACK = {
-    f"{diff.title()}{suffix}": (inst, diff)
-    for inst, (_, suffix, _, _) in INSTRUMENTS.items()
-    for diff in DIFFICULTIES
+    f"{diff.title()}{suffix}": (inst, diff) for inst, (_, suffix, _, _) in INSTRUMENTS.items() for diff in DIFFICULTIES
 }
 
 

@@ -20,7 +20,6 @@ from collections import deque
 import miniaudio
 import numpy as np
 
-
 STALL_SECONDS = 0.1  # a gap between callbacks longer than this means the device stalled
 
 

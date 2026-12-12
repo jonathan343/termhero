@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import helpers
 import numpy as np
 import pytest
 
-import helpers
 from termhero.library import load, prepare, scan
 
 
@@ -49,7 +49,7 @@ def test_delay_shifts_notes_and_reload_is_idempotent(tmp_path, demo):
     prepared = prepare(entry)
     first = load(prepared, "guitar", "expert")
     second = load(prepared, "guitar", "expert")
-    for a, b, e in zip(first.notes, second.notes, demo.notes):
+    for a, b, e in zip(first.notes, second.notes, demo.notes, strict=True):
         assert a.time == pytest.approx(e.time + 0.25, abs=1e-6)
         assert b.time == pytest.approx(a.time)
     assert first.beat_lines[0][0] == pytest.approx(0.25)

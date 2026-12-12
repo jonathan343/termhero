@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+import helpers
 import mido
 import numpy as np
 import pytest
 
-import helpers
 from termhero.chart import OPEN_LANE, TempoMap
 from termhero.formats.chartfile import parse_chart
 from termhero.formats.ini import parse_ini
@@ -19,7 +19,7 @@ def demo():
 
 def assert_same_notes(parsed, expected, tol=1e-6):
     assert len(parsed) == len(expected)
-    for p, e in zip(parsed, sorted(expected, key=lambda n: (n.time, n.lane))):
+    for p, e in zip(parsed, sorted(expected, key=lambda n: (n.time, n.lane)), strict=True):
         assert p.lane == e.lane
         assert p.time == pytest.approx(e.time, abs=tol)
         assert p.dur == pytest.approx(e.dur, abs=tol)
@@ -45,8 +45,11 @@ def test_chart_sections_map_to_instruments(demo):
 
 
 def test_tempo_changes_and_time_signatures():
-    text = """[Song]\n{\n Resolution = 192\n}\n[SyncTrack]\n{\n 0 = TS 4\n 0 = B 120000\n 768 = B 240000\n 768 = TS 7 3\n}
-[ExpertSingle]\n{\n 768 = N 0 0\n 960 = N 1 192\n}\n"""
+    text = (
+        "[Song]\n{\n Resolution = 192\n}\n"
+        "[SyncTrack]\n{\n 0 = TS 4\n 0 = B 120000\n 768 = B 240000\n 768 = TS 7 3\n}\n"
+        "[ExpertSingle]\n{\n 768 = N 0 0\n 960 = N 1 192\n}\n"
+    )
     parsed = parse_chart(text)
     notes = parsed.tracks[("guitar", "expert")]
     assert notes[0].time == pytest.approx(2.0)  # 4 beats at 120 BPM
@@ -59,7 +62,9 @@ def test_tempo_changes_and_time_signatures():
 
 
 def test_chart_open_notes_and_modifiers_skipped():
-    text = "[Song]\n{\n Resolution = 192\n}\n[ExpertSingle]\n{\n 0 = N 7 0\n 192 = N 2 0\n 192 = N 5 0\n 192 = N 6 0\n}\n"
+    text = (
+        "[Song]\n{\n Resolution = 192\n}\n[ExpertSingle]\n{\n 0 = N 7 0\n 192 = N 2 0\n 192 = N 5 0\n 192 = N 6 0\n}\n"
+    )
     notes = parse_chart(text).tracks[("guitar", "expert")]
     assert [(n.lane, round(n.time, 3)) for n in notes] == [(OPEN_LANE, 0.0), (2, 0.5)]
 
@@ -84,7 +89,10 @@ def _midi(track_events, res=480):
 
 
 def _note(tick, length, pitch):
-    return [(tick, mido.Message("note_on", note=pitch, velocity=100)), (tick + length, mido.Message("note_off", note=pitch))]
+    return [
+        (tick, mido.Message("note_on", note=pitch, velocity=100)),
+        (tick + length, mido.Message("note_off", note=pitch)),
+    ]
 
 
 def test_midi_enhanced_opens():
@@ -172,7 +180,9 @@ def test_midi_all_difficulty_phrase_with_real_0xff_bytes():
     end = bytes([0xF0, 0x08, 0x50, 0x53, 0, 0, 0xFF, 1, 0, 0xF7])
     base = _midi(sorted(_note(480, 60, 96) + _note(480, 60, 84) + _note(960, 60, 97), key=lambda e: e[0]))
     data = _wrap_track_in_raw_sysex(base, start, end)
-    decoded = [m.data[4] for m in mido.MidiFile(file=__import__("io").BytesIO(data), clip=True).tracks[1] if m.type == "sysex"]
+    decoded = [
+        m.data[4] for m in mido.MidiFile(file=__import__("io").BytesIO(data), clip=True).tracks[1] if m.type == "sysex"
+    ]
     assert decoded == [0x7F, 0x7F]  # mido clips 0xFF to 0x7F, which the parser must accept
     parsed = parse_midi(data)
     assert [n.lane for n in parsed.tracks[("guitar", "expert")]] == [OPEN_LANE, 1]
@@ -193,7 +203,15 @@ def test_overlapping_open_phrases_merge():
 
     starts, ends = _merge_phrases([(100, 200), (0, 50), (150, 300), (300, 310)])
     assert (starts, ends) == ([0, 100], [50, 310])
-    assert [_in_phrase(starts, ends, t) for t in (0, 49, 50, 99, 100, 309, 310)] == [True, True, False, False, True, True, False]
+    assert [_in_phrase(starts, ends, t) for t in (0, 49, 50, 99, 100, 309, 310)] == [
+        True,
+        True,
+        False,
+        False,
+        True,
+        True,
+        False,
+    ]
 
 
 def test_same_tick_tempo_changes_keep_file_order():

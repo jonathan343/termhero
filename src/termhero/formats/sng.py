@@ -142,9 +142,7 @@ def write_sng(path: Path, metadata: dict[str, str], files: dict[str, bytes], mas
         index += bytes([len(n.encode())]) + n.encode() + struct.pack("<QQ", len(files[n]), offset)
         offset += len(files[n])
     key = np.array([i ^ mask[i & 15] for i in range(256)], dtype=np.uint8)
-    data = b"".join(
-        (np.frombuffer(files[n], dtype=np.uint8) ^ np.resize(key, len(files[n]))).tobytes() for n in names
-    )
+    data = b"".join((np.frombuffer(files[n], dtype=np.uint8) ^ np.resize(key, len(files[n]))).tobytes() for n in names)
     with open(path, "wb") as f:
         f.write(MAGIC + struct.pack("<I", 1) + mask)
         f.write(meta_block)

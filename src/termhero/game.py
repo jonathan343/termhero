@@ -137,7 +137,11 @@ class Game:
         self.searching = False
         self.message: tuple[str, Color, float] | None = None
         if scan_errors:
-            self.message = (f"{len(scan_errors)} song(s) could not be read: {scan_errors[0]}", ERROR, time.perf_counter())
+            self.message = (
+                f"{len(scan_errors)} song(s) could not be read: {scan_errors[0]}",
+                ERROR,
+                time.perf_counter(),
+            )
         self.last_track = (self.settings.instrument, self.settings.difficulty)
 
     # -- top level ------------------------------------------------------------
@@ -263,7 +267,7 @@ class Game:
     def song_select_key(self, key: str) -> SongEntry | None:
         items = self.filtered
         page = max(1, self.term.size[1] - 8)
-        moves = {"up": -1, "down": 1, "pageup": -page, "pagedown": page, "home": -10**9, "end": 10**9}
+        moves = {"up": -1, "down": 1, "pageup": -page, "pagedown": page, "home": -(10**9), "end": 10**9}
         if key in moves:
             self.sel = max(0, min(len(items) - 1, self.sel + moves[key]))
         elif key == "enter" or (key == "space" and not self.searching):
@@ -308,8 +312,14 @@ class Game:
             bg = SELECT_BG if selected else None
             if selected:
                 c.fill(0, y, c.w, 1, SELECT_BG)
-            right = "demo" if entry.kind == "demo" else "built-in" if entry.builtin else "  ".join(
-                x for x in (entry.charter[:18], mmss(entry.length_ms / 1000) if entry.length_ms else "") if x
+            right = (
+                "demo"
+                if entry.kind == "demo"
+                else "built-in"
+                if entry.builtin
+                else "  ".join(
+                    x for x in (entry.charter[:18], mmss(entry.length_ms / 1000) if entry.length_ms else "") if x
+                )
             )
             title_w = c.w - len(right) - 6
             c.text(1, y, "›" if selected else " ", ACCENT, bg)
@@ -822,17 +832,25 @@ class Game:
         line("score", format_score(s.score), (255, 255, 255))
         line("streak", f"{s.streak} (best {s.best_streak})  x{s.multiplier}")
         line("notes", f"{judged}/{total}  acc {acc:.1f}%")
-        line("judged", f"P{s.counts['PERFECT']} G{s.counts['GREAT']} O{s.counts['OK']} X{s.counts['MISS']} ghost {s.ghosts}")
+        line(
+            "judged",
+            f"P{s.counts['PERFECT']} G{s.counts['GREAT']} O{s.counts['OK']} X{s.counts['MISS']} ghost {s.ghosts}",
+        )
 
         header("timing")
         if self.judgment:
             text, col, err, _ = self.judgment
-            line("last", text if text == "MISS" else f"{text} {err * 1000:+.0f} ms {'late' if err > 0 else 'early'}", col)
+            line(
+                "last", text if text == "MISS" else f"{text} {err * 1000:+.0f} ms {'late' if err > 0 else 'early'}", col
+            )
         else:
             line("last", "-")
         errs = list(s.recent_errors)
         if len(errs) >= 2:
-            line("error", f"mean {statistics.mean(errs) * 1000:+.1f} sd {statistics.pstdev(errs) * 1000:.1f} ms n={len(errs)}")
+            line(
+                "error",
+                f"mean {statistics.mean(errs) * 1000:+.1f} sd {statistics.pstdev(errs) * 1000:.1f} ms n={len(errs)}",
+            )
         else:
             line("error", "hit some notes…")
         # One-row histogram of recent errors, -100ms .. +100ms.
@@ -852,8 +870,11 @@ class Game:
         line("speed", f"{self.lookahead:.1f} s on screen  [↑][↓]")
 
         header("system")
-        line("input", "kitty (press + release)" if self.kitty else "legacy (tap-only)",
-             (120, 240, 140) if self.kitty else (240, 200, 100))
+        line(
+            "input",
+            "kitty (press + release)" if self.kitty else "legacy (tap-only)",
+            (120, 240, 140) if self.kitty else (240, 200, 100),
+        )
         if p:
             line("audio", f"{p.backend}, {p.sr / 1000:g} kHz, {p.period_ms:.0f} ms periods")
             line("clock", f"latency≈{p.latency * 1000:.0f} ms  jitter {p.jitter_ms:.2f} ms")
@@ -873,13 +894,24 @@ class Game:
         self._center(c, y + 1, f"{self.song.title} · {self.song.track_label}", DIM)
         self._center(c, y + 3, f"score {format_score(s.score)}", (255, 255, 255), bold=True)
         self._center(c, y + 4, f"accuracy {acc:.1f}%   best streak {s.best_streak}")
-        self._center(c, y + 5, f"perfect {s.counts['PERFECT']}   great {s.counts['GREAT']}   ok {s.counts['OK']}   miss {s.counts['MISS']}   ghost {s.ghosts}")
+        self._center(
+            c,
+            y + 5,
+            f"perfect {s.counts['PERFECT']}   great {s.counts['GREAT']}   ok {s.counts['OK']}"
+            f"   miss {s.counts['MISS']}   ghost {s.ghosts}",
+        )
         self._center(c, y + 6, f"sustains held {s.sustains_done}   dropped {s.sustains_dropped}")
         if len(s.all_errors) >= 5:
             mean = statistics.mean(s.all_errors) * 1000
             sd = statistics.pstdev(s.all_errors) * 1000
             self._center(c, y + 8, f"timing: mean {mean:+.1f} ms   sd {sd:.1f} ms   over {len(s.all_errors)} hits")
-            hint = "you hit late on average: try a higher offset" if mean > 8 else "you hit early on average: try a lower offset" if mean < -8 else "timing looks centred"
+            hint = (
+                "you hit late on average: try a higher offset"
+                if mean > 8
+                else "you hit early on average: try a lower offset"
+                if mean < -8
+                else "timing looks centred"
+            )
             self._center(c, y + 9, hint, DIM)
         self._center(c, y + 11, f"audio offset {self.user_offset * 1000:+.0f} ms  ([-] / [=])", TEXT)
         self._center(c, y + 13, "[space] play again      [esc] song list", (255, 255, 255), bold=True)

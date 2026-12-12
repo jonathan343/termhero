@@ -129,8 +129,7 @@ def main(src_root: Path) -> None:
             shutil.copyfile(src / stem, dst / stem)
         easy = convert_chart(src / "notes.mid", dst / "notes.mid")
         (dst / "song.ini").write_text(
-            f"[song]\nname = {name}\nartist = Sectoid\ncharter = Sectoid\ngenre = {genre}\n"
-            "year = 2007\n"
+            f"[song]\nname = {name}\nartist = Sectoid\ncharter = Sectoid\ngenre = {genre}\nyear = 2007\n"
         )
         (dst / "LICENSE").write_text(LICENSE)
         print(f"{folder}: {easy} easy notes")

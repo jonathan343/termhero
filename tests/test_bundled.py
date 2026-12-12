@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 from termhero.library import BUNDLED_SONGS, bundled_songs, prepare
 
 
@@ -23,7 +25,7 @@ def test_easy_charts_are_three_lanes_and_sparser_than_medium():
         easy, medium = chart.tracks[("guitar", "easy")], chart.tracks[("guitar", "medium")]
         assert {n.lane for n in easy} <= {0, 1, 2}
         assert len(easy) < len(medium)
-        assert min(b.time - a.time for a, b in zip(easy, easy[1:])) >= 0.3
+        assert min(b.time - a.time for a, b in pairwise(easy)) >= 0.3
 
 
 def test_every_bundled_song_carries_its_license():

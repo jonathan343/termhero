@@ -5,9 +5,9 @@ from __future__ import annotations
 import os
 import struct
 
+import helpers
 import pytest
 
-import helpers
 from termhero.formats.sng import SngError, SngPackage, write_sng
 from termhero.library import scan
 
@@ -159,7 +159,6 @@ def test_output_buffers_are_bounded_whatever_the_inputs():
 
 def test_only_one_stem_file_is_read_at_a_time(monkeypatch):
     clip = helpers.wav_bytes(np.full((4410, 2), 0.1, np.float32), 44100)
-    alive = []
     reads = []
 
     def reader(name):
@@ -234,7 +233,13 @@ def test_mix_of_stems_at_different_rates(tmp_path):
 
 
 def test_notes_at_absurd_ticks_are_dropped():
-    text = "[Song]\n{\n Resolution = 192\n}\n[ExpertSingle]\n{\n 0 = N 0 0\n 1" + "0" * 304 + " = N 1 0\n 192 = N 2 1" + "0" * 30 + "\n}\n"
+    text = (
+        "[Song]\n{\n Resolution = 192\n}\n[ExpertSingle]\n{\n 0 = N 0 0\n 1"
+        + "0" * 304
+        + " = N 1 0\n 192 = N 2 1"
+        + "0" * 30
+        + "\n}\n"
+    )
     notes = parse_chart(text).tracks[("guitar", "expert")]
     assert [n.lane for n in notes] == [0, 2]
     assert all(np.isfinite(n.time) and np.isfinite(n.dur) for n in notes)

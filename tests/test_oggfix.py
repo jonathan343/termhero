@@ -3,11 +3,11 @@ from __future__ import annotations
 import io
 import struct
 
+import helpers
 import numpy as np
 import pytest
 import soundfile as sf
 
-import helpers
 from termhero.formats.oggfix import _ogg_crc, opus_packet_samples, repair_opus_granules
 from termhero.mixdown import add_stem, open_stem
 

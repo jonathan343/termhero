@@ -25,12 +25,11 @@ def _sgr(fg: Color, bg: Color, bold: bool) -> str:
         if bold:
             parts.append("1")
         if fg is not None:
-            parts.append("38;2;%d;%d;%d" % fg)
+            parts.append(f"38;2;{fg[0]};{fg[1]};{fg[2]}")
         if bg is not None:
-            parts.append("48;2;%d;%d;%d" % bg)
+            parts.append(f"48;2;{bg[0]};{bg[1]};{bg[2]}")
         s = _sgr_cache[key] = "\x1b[" + ";".join(parts) + "m"
     return s
-
 
 
 def _is_control(ch: str) -> bool:
@@ -101,7 +100,7 @@ class Presenter:
             row = "".join(parts)
             rows.append(row)
             if y >= len(self.prev) or self.prev[y] != row:
-                out.append("\x1b[%d;1H" % (y + 1))
+                out.append(f"\x1b[{y + 1};1H")
                 out.append(row)
         out.append("\x1b[0m\x1b[?2026l")
         self.prev = rows

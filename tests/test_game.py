@@ -109,7 +109,12 @@ def test_persist_saves_only_changes():
     g.last_track = ("keys", "medium")
     g.persist()
     assert len(saved) == 1
-    assert (saved[0].offset_ms, saved[0].speed, saved[0].instrument, saved[0].difficulty) == (42.0, 2.0, "keys", "medium")
+    assert (saved[0].offset_ms, saved[0].speed, saved[0].instrument, saved[0].difficulty) == (
+        42.0,
+        2.0,
+        "keys",
+        "medium",
+    )
     g.persist()
     assert len(saved) == 1
 
@@ -224,6 +229,7 @@ def test_sustain_bonus_does_not_depend_on_frame_placement():
 
 def test_release_settles_overdue_misses_first():
     notes = [Note(0.1 * i, 0) for i in range(10)] + [Note(1.0, 1, dur=1.0), Note(1.85, 3)]
+
     def run(update_before_release):
         g = make_game(list(Note(n.time, n.lane, n.dur) for n in notes))
         for i in range(10):

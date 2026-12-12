@@ -158,10 +158,10 @@ def _write_quietly(s: str) -> None:
         pass
 
 
-
 def _exit_for(sig: int) -> BaseException:
     """The exception a deferred signal turns into: KeyboardInterrupt for SIGINT, as Python does."""
     return KeyboardInterrupt() if sig == signal.SIGINT else SystemExit(128 + sig)
+
 
 class Terminal:
     """Context manager: raw mode, optional alternate screen, kitty keyboard push/pop.
@@ -299,7 +299,11 @@ class Terminal:
             raise _exit_for(signum)
 
         # Only take over signals still at Python's defaults: don't override a host app's handler.
-        defaults = {signal.SIGTERM: signal.SIG_DFL, signal.SIGHUP: signal.SIG_DFL, signal.SIGINT: signal.default_int_handler}
+        defaults = {
+            signal.SIGTERM: signal.SIG_DFL,
+            signal.SIGHUP: signal.SIG_DFL,
+            signal.SIGINT: signal.default_int_handler,
+        }
         for sig, default in defaults.items():
             try:
                 if signal.getsignal(sig) == default:
