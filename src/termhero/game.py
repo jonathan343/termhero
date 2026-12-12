@@ -14,7 +14,7 @@ from .audio import Player
 from .chart import DIFFICULTIES, HIT, INSTRUMENTS, MISSED, OPEN_LANE, PENDING, Note, Song
 from .library import PreparedSong, SongEntry, load, prepare
 from .render import LOWER, Canvas, Color, Presenter
-from .settings import Settings
+from .settings import OFFSET_LIMIT_MS, Settings
 from .term import PRESS, RELEASE, REPEAT, KeyEvent, Terminal
 
 LANE_KEYS = ["a", "s", "d", "f", "g", "space"]  # index 5 = open notes
@@ -96,6 +96,7 @@ class Game:
         song_dirs: list[str],
         scan_errors: list[str] | None = None,
         settings: Settings | None = None,
+        saved_settings: Settings | None = None,
         save_settings: Callable[[Settings], None] = lambda s: None,
         autoplay: bool = False,
         null_audio: bool = False,
@@ -106,8 +107,12 @@ class Game:
         self.entries = entries
         self.demo = demo
         self.song_dirs = song_dirs
-        self.settings = settings or Settings()
+        self.settings = (settings or Settings()).normalized()
+        # What is on disk: settings are saved whenever they differ from this, including
+        # values that came from the command line rather than from playing.
+        self.saved_settings = saved_settings if saved_settings is not None else self.settings
         self.save_settings = save_settings
+        self.save_error: str | None = None
         self.user_offset = self.settings.offset_ms / 1000
         self.lookahead = self.settings.speed
         self.autoplay = autoplay
@@ -151,13 +156,17 @@ class Game:
             speed=self.lookahead,
             instrument=self.last_track[0],
             difficulty=self.last_track[1],
-        )
-        if current != self.settings:
+        ).normalized()
+        if current != self.saved_settings:
             try:
                 self.save_settings(current)
-                self.settings = current
-            except OSError as e:
-                self.message = (f"could not save settings: {e}", ERROR, time.perf_counter())
+                self.saved_settings = current
+                self.save_error = None
+            except (OSError, ValueError) as e:
+                # Shown on the song list; the CLI also prints it after quitting, when no
+                # screen is left to show it on.
+                self.save_error = f"could not save settings: {e}"
+                self.message = (self.save_error, ERROR, time.perf_counter())
 
     def open_song(self, entry: SongEntry) -> Song | None:
         if entry.kind == "demo":
@@ -223,6 +232,10 @@ class Game:
         return True
 
     def set_offset(self, value: float) -> None:
+        if not math.isfinite(value):
+            return
+        limit = OFFSET_LIMIT_MS / 1000
+        value = min(limit, max(-limit, value))
         self.user_offset = value
         if self.player:
             self.player.user_offset = value

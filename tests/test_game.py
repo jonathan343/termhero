@@ -281,3 +281,40 @@ def test_displayed_score_rounds_float_drift():
         g.update(1.0 + k / 60)
     assert format_score(g.stats.score) == "190"
     assert format_score(189.9999999999999) == "190" and format_score(12345.4) == "12,345"
+
+
+def test_settings_from_the_cli_are_saved_even_if_nothing_else_changes():
+    from termhero.settings import Settings
+
+    saved = []
+    g = make_game([Note(1.0, 0)])
+    g.saved_settings = Settings()
+    g.save_settings = saved.append
+    g.user_offset, g.lookahead = 0.035, 1.2  # what --offset 35 --speed 1.2 set up
+    g.last_track = ("guitar", "expert")
+    g.persist()
+    assert saved == [Settings(offset_ms=35.0, speed=1.2)]
+    g.persist()
+    assert len(saved) == 1  # unchanged since: no second save
+
+
+def test_save_failure_is_kept_for_after_quitting():
+    from termhero.settings import Settings
+
+    def fail(s):
+        raise PermissionError("read-only")
+
+    g = make_game([Note(1.0, 0)])
+    g.saved_settings = Settings()
+    g.save_settings = fail
+    g.user_offset, g.lookahead, g.last_track = 0.05, 1.6, ("guitar", "expert")
+    g.persist()
+    assert g.save_error and "read-only" in g.save_error
+
+
+def test_offset_adjustments_stay_finite_and_in_range():
+    g = make_game([Note(1.0, 0)])
+    g.set_offset(5.0)
+    assert g.user_offset == 1.0
+    g.set_offset(float("nan"))
+    assert g.user_offset == 1.0

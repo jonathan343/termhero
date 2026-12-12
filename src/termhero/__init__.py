@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 
@@ -57,24 +59,34 @@ def main() -> None:
     shown = [str(d).replace(home, "~", 1) for d in dirs]
 
     path = settings_path()
-    settings = Settings.load(path)
+    saved = Settings.load(path)
+    settings = saved
     if args.offset is not None:
-        settings.offset_ms = args.offset
+        if not math.isfinite(args.offset):
+            sys.exit("termhero: --offset must be a number of milliseconds")
+        settings = replace(settings, offset_ms=args.offset)
     if args.speed is not None:
-        settings.speed = min(4.0, max(0.6, args.speed))
+        if not math.isfinite(args.speed):
+            sys.exit("termhero: --speed must be a number of seconds")
+        settings = replace(settings, speed=args.speed)
+    settings = settings.normalized()
 
     with Terminal(use_kitty=not args.no_kitty) as term:
-        Game(
+        game = Game(
             term,
             [demo, *entries],
             demo=demo_song,
             song_dirs=shown,
             scan_errors=errors,
             settings=settings,
+            saved_settings=saved,
             save_settings=lambda s: s.save(path),
             autoplay=args.autoplay,
             null_audio=args.null_audio,
-        ).run()
+        )
+        game.run()
+    if game.save_error:
+        print(f"termhero: {game.save_error}", file=sys.stderr)
 
 
 def _require_tty() -> None:
