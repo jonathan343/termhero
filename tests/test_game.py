@@ -201,6 +201,24 @@ def test_audio_start_failure_returns_to_song_list(monkeypatch):
     assert "no output device" in g.message[0]
 
 
+def test_no_sound_device_suggests_null_audio(monkeypatch):
+    import miniaudio
+
+    import termhero.audio as audio_module
+
+    def no_device(*a, **k):
+        raise miniaudio.MiniaudioError("failed to init device")
+
+    monkeypatch.setattr(audio_module.miniaudio, "PlaybackDevice", no_device)
+    g = make_game([Note(1.0, 0)])
+    g.player = None
+    assert g.play(g.song) == "error"
+    assert g.message[0] == "Couldn't open a sound device. Try termhero --null-audio to play silently"
+    c = Canvas(80, 24)
+    g.draw_song_select(c)
+    assert any(g.message[0] in "".join(row) for row in c.ch)  # fits the 80-column song list
+
+
 def _score_with_update_at(update_at, events):
     """Run the same events with one extra frame update at `update_at` (None = no extra frame)."""
     # 8 taps, then the sustain head is hit 9 and the note at 2.005 is hit 10 (multiplier x2).

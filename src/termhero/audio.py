@@ -23,6 +23,10 @@ import numpy as np
 STALL_SECONDS = 0.1  # a gap between callbacks longer than this means the device stalled
 
 
+class NoAudioDevice(Exception):
+    """The sound device couldn't be opened or started: none attached, or a VM or remote session without one."""
+
+
 class SongClock:
     """Maps perf_counter() to heard song time from (time, position) samples of audio callbacks."""
 
@@ -91,14 +95,17 @@ class Player:
         self._lead_gain = 1.0
 
         backends = [miniaudio.Backend.NULL] if null_backend else None
-        self.device = miniaudio.PlaybackDevice(
-            output_format=miniaudio.SampleFormat.FLOAT32,
-            nchannels=2,
-            sample_rate=sample_rate,
-            buffersize_msec=period_ms,
-            backends=backends,
-            app_name="termhero",
-        )
+        try:
+            self.device = miniaudio.PlaybackDevice(
+                output_format=miniaudio.SampleFormat.FLOAT32,
+                nchannels=2,
+                sample_rate=sample_rate,
+                buffersize_msec=period_ms,
+                backends=backends,
+                app_name="termhero",
+            )
+        except miniaudio.MiniaudioError as e:
+            raise NoAudioDevice(str(e)) from e
         self.backend = self.device.backend
         # pyminiaudio doesn't expose the device's real buffer depth, so estimate
         # miniaudio's default of 3 periods; the calibration offset absorbs the rest
@@ -134,7 +141,10 @@ class Player:
     def start(self) -> None:
         gen = self._generator()
         next(gen)
-        self.device.start(gen)
+        try:
+            self.device.start(gen)
+        except miniaudio.MiniaudioError as e:
+            raise NoAudioDevice(str(e)) from e
 
     def close(self) -> None:
         try:
