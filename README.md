@@ -1,40 +1,165 @@
-# termhero (prototype)
+# termhero
 
-A terminal rhythm game spike. It exists to test the risky parts before building the real thing:
+[![PyPI version](https://img.shields.io/pypi/v/termhero.svg)](https://pypi.org/project/termhero/)
+[![Python versions](https://img.shields.io/pypi/pyversions/termhero.svg)](https://pypi.org/project/termhero/)
+[![CI](https://github.com/jonathan343/termhero/actions/workflows/ci.yml/badge.svg)](https://github.com/jonathan343/termhero/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/jonathan343/termhero)](https://github.com/jonathan343/termhero/blob/main/LICENSE)
 
-1. **Audio-clock sync**: the audio stream is the master clock (`audio.py`).
-2. **Key press and release in the terminal**: kitty keyboard protocol, with a tap-only fallback (`term.py`).
-3. **Smooth note highway in a terminal**: eighth-block sub-cell rendering, diff-only redraws, synchronized output (`render.py`, `game.py`).
+A guitar rhythm game for your terminal. Notes scroll down a five-lane highway
+and you play them on your keyboard, in time with the music. It comes with three
+songs and plays your Clone Hero songs too.
 
-It ships with three songs (see [Built-in songs](#built-in-songs)), plays Clone Hero songs, and has a generated demo song. The demo is made in code (`synth.py`), so its music and chart are in sync by construction.
-
-## Run
-
-```sh
-uv run termhero                 # song list: built-in songs, the demo, and songs from the default folders
-uv run termhero ~/Songs x.sng   # or point it at song folders, .sng files, or directories of them
-uv run termhero keytest         # see exactly which key events your terminal sends
-uvx --from . termhero           # the eventual `uvx termhero` experience
+```text
+                                       song    War of Freedom
+ │      │      │  ██  │      │      │          Sectoid
+ │      │  ▂▂  │ ████ │      │      │  track   Guitar · Expert
+ │      │  ██  │      │      │      │  time    0:23 / 2:54
+ │──────│──██──│──────│──────│──────│  score   33,339
+ │      │ ▂▂▂▂ │      │      │      │  streak  69 (best 69)  x4
+ │      │ ▂▂▂▂ │      │      │      │  notes   69/916  acc 100.0%
+ │      │  ██  │      │      │      │  judged  P69 G0 O0 X0 ghost 0
+ │      │  ██  │      │      │      │
+ │──────│─▅▅▅▅─│──────│──────│──────│  timing
+ │  ▆▆  │ ▅▅▅▅ │      │      │      │  last    PERFECT +7 ms late
+ │  ██  │      │      │      │      │  error   mean +7.6 sd 5.0 ms n=30
+ │  ██  │      │      │      │      │  early ············▇█▅·········· late
+ │  ██  │      │      │      │      │  offset  +0 ms  [-][=] adjust [c] auto
+ │──██──│──────│──────│──────│──────│  speed   1.6 s on screen  [↑][↓]
+ │  ██  │      │      │      │      │
+ │  ██  │      │      │      │      │
+ │  ██  │      │      │      │      │
+ │  ██  │      │      │      │      │
+ │▔▔██▔▔│▔▔▔▔▔▔│▔▔▔▔▔▔│▔▔▔▔▔▔│▔▔▔▔▔▔│
+    A      S      D      F      G
+             PERFECT +7ms
+            streak 69  x4
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  [q] end song   [ctrl+c] quit
 ```
 
-Default song folders (the ones that exist are scanned): `$TERMHERO_SONGS` (`:`-separated), `~/.termhero/songs`, `~/Clone Hero/Songs`, `~/Documents/Clone Hero/Songs`, `~/.clonehero/Songs`.
+> [!NOTE]
+> termhero is an independent, community-made game. It isn't affiliated with or
+> endorsed by the makers of Guitar Hero or Clone Hero.
 
-Options: `--offset MS`, `--speed SECONDS`, `--no-kitty` (force tap-only), `--autoplay`, `--null-audio`.
+## Quick start
 
-Your audio offset, note speed and last instrument/difficulty are saved to `~/.termhero/settings.json` (or `$TERMHERO_HOME/settings.json`) after each song and on quit. `--offset` and `--speed` override the saved values.
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed:
 
-## Clone Hero songs
+```sh
+uvx termhero
+```
+
+uv downloads termhero and a suitable Python the first time, then starts in
+seconds. To install it as a regular command instead:
+
+```sh
+uv tool install termhero    # or: pipx install termhero
+termhero
+```
+
+Pick a song with the arrow keys and `enter`, choose a difficulty, and play the
+notes as they cross the line at the bottom of the highway.
+
+## Features
+
+- **Three built-in songs**, each charted from Easy to Expert.
+- **Your Clone Hero library**: song folders and `.sng` files for Guitar, Bass,
+  Rhythm, Guitar Co-op and Keys, found automatically in the usual places.
+- **Real held notes**: termhero reads key presses and releases, so you hold
+  sustains for as long as they last, like on a guitar controller.
+- **Tight timing**: the clock follows the audio stream itself, and a built-in
+  calibration measures your speaker or headphone delay.
+- **Feedback you can hear**: miss a note and the guitar drops out of the mix.
+- **Smooth graphics**: 60 fps with sub-cell note positions, drawn entirely
+  with text.
+
+## Requirements
+
+- macOS or Linux. Windows isn't supported yet.
+- Python 3.12 or newer. `uvx` installs one for you if needed.
+- A terminal with true color, 80 × 24 or larger to see the full HUD (the
+  highway alone fits in 40 × 16).
+- For held notes, a terminal that supports the
+  [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
+  such as kitty, Ghostty, WezTerm, foot or Alacritty. In other terminals, such
+  as macOS Terminal, termhero falls back to taps and held notes complete on
+  their own. Run `termhero keytest` to see what your terminal reports.
+
+## How to play
+
+| Key | Action |
+| --- | --- |
+| `A` `S` `D` `F` `G` | the five lanes, green to orange |
+| `space` | open notes (purple bars across the highway) |
+| `-` / `=` | audio offset −/+ 5 ms |
+| `c` | calibrate: shift the offset by your average timing error |
+| `[` / `]`, or `↑` / `↓` during a song | note speed |
+| `/` | search the song list |
+| `q` | end the song, go back, or quit |
+
+Hit a note within 35 ms of the beat for a PERFECT, 70 ms for a GREAT and
+100 ms for an OK. Every ten notes in a row raise your score multiplier, up to
+×4. Holding a sustain to its end scores extra, and a miss resets your streak.
+
+### Calibrating
+
+Every audio setup adds some delay, and Bluetooth headphones can add 150 ms or
+more. If notes feel early or late, play about 20 notes and press `c`: termhero
+moves the offset by your average error. You can also fine-tune it with `-` and
+`=`. The HUD shows your error for each note and a histogram of recent hits.
+
+## Adding songs
+
+termhero plays songs in the Clone Hero format. It looks for them in these
+folders, when they exist:
+
+- `$TERMHERO_SONGS` (one or more folders, separated by `:`)
+- `~/.termhero/songs`
+- `~/Clone Hero/Songs`, `~/Documents/Clone Hero/Songs` and `~/.clonehero/Songs`
+
+If you already have a Clone Hero library, termhero finds it. Otherwise, put
+songs in `~/.termhero/songs`, or point termhero at them directly:
+
+```sh
+termhero ~/Downloads/some-song.sng ~/Music/charts
+```
 
 Supported:
 
-- Song folders with `notes.chart` or `notes.mid`, `song.ini`, and audio stems (`song`, `guitar`, `bass`, `rhythm`, `keys`, `drums[_1-4]`, `vocals[_1-2]`, `crowd` as `.opus`, `.ogg`, `.mp3`, `.wav` or `.flac`).
-- `.sng` single-file packages.
-- Original Frets on Fire songs, whose MIDI guitar track has no part name.
-- 5-fret Guitar, Bass, Rhythm, Guitar Co-op and Keys, on every difficulty. Open notes are played with the space bar.
-- Tempo and time-signature changes, `song.ini` `delay` and `.chart` `Offset`, and the `.mid` sustain cutoff (including `sustain_cutoff_threshold`).
-- The instrument's own stem (for example `guitar.ogg` for Guitar) is muted when you miss.
+- Song folders with `notes.chart` or `notes.mid`, `song.ini` and audio files
+  (`.opus`, `.ogg`, `.mp3`, `.wav` or `.flac`), and `.sng` packages.
+- Original Frets on Fire songs.
+- 5-fret Guitar, Bass, Rhythm, Guitar Co-op and Keys on every difficulty,
+  including open notes.
+- Tempo and time-signature changes, chart offsets and sustain settings.
 
-Not yet supported: drums, 6-fret, star power, HOPO/tap rules (every note is pressed), and zipped songs (extract them first).
+Not supported yet: drums, 6-fret guitar, star power, hammer-ons and pull-offs
+(every note is pressed), and zipped songs, which you can extract first.
+
+Only add songs you have the right to use.
+
+## Settings
+
+termhero saves your audio offset, note speed and last instrument and difficulty
+to `~/.termhero/settings.json` (or `$TERMHERO_HOME/settings.json`).
+
+| Option | Description |
+| --- | --- |
+| `--offset MS` | audio offset in milliseconds; positive means you hear the audio later (saved) |
+| `--speed SECONDS` | how long a note is on screen; lower is faster (saved) |
+| `--no-kitty` | use tap-only input even if the terminal supports the kitty protocol |
+| `--autoplay` | play every note automatically |
+| `--version` | print the version |
+
+## Troubleshooting
+
+- **No sound**: termhero plays through your system's default output device.
+  Check that it's the one you expect.
+- **Notes feel early or late**: see [Calibrating](#calibrating).
+- **Held notes end early or never register**: run `termhero keytest` and check
+  that releases show up. If they don't, your terminal doesn't support the kitty
+  keyboard protocol; use one that does, or play in tap-only mode.
+- **"Terminal too small"**: enlarge the window to at least 40 × 16, or 80 × 24
+  to see the full HUD.
 
 ## Built-in songs
 
@@ -44,37 +169,20 @@ Not yet supported: drums, 6-fret, star power, HOPO/tap rules (every note is pres
 | Escape from Chaosland | Sectoid | Easy, Medium, Hard, Expert |
 | Metal Madness | Sectoid | Easy, Medium, Hard, Expert |
 
-The songs, performances and charts are Copyright (c) 2006/2007 Carlos Viola Iborra (Sectoid), released for Frets on Fire under the MIT license (via Debian's `fretsonfire-songs-sectoid` package). Each song folder in `src/termhero/songs/` keeps the license. For termhero the Easy charts were generated from Medium and the metadata tidied; the audio is unchanged. `scripts/bundle_sectoid.py` rebuilds them from the original pack.
+The songs, performances and charts are Copyright (c) 2006/2007 Carlos Viola
+Iborra (Sectoid), released for Frets on Fire under the MIT license. termhero
+generated the Easy charts from the Medium ones; the audio is unchanged. See
+[CONTRIBUTING.md](https://github.com/jonathan343/termhero/blob/main/CONTRIBUTING.md#built-in-songs)
+for how they're built.
 
-## Controls
+## Contributing
 
-| Key | Action |
-|---|---|
-| `A S D F G` | lanes |
-| `space` | open notes |
-| `-` / `=` | audio offset −/+ 5 ms |
-| `c` | auto-calibrate: shift the offset by your mean error over the last ~30 hits |
-| `↑` / `↓` (in song), `[` / `]` | note speed |
-| `/` | search the song list |
-| `q` | end song / back / quit |
+Bug reports and pull requests are welcome. See
+[CONTRIBUTING.md](https://github.com/jonathan343/termhero/blob/main/CONTRIBUTING.md)
+to set up a development environment.
 
-## Calibrating
+## License
 
-Play about 20 notes, watch the `error` line and histogram in the HUD, and press `c`. A positive mean error means you hit late, which usually means the audio reaches your ears later than the clock assumes (Bluetooth headphones add 150 ms or more).
-
-## Layout
-
-```
-src/termhero/
-  __init__.py  CLI entry (argparse)
-  audio.py     miniaudio playback, lead-stem muting, song clock
-  term.py      raw tty, kitty keyboard protocol probe/push/pop, key parser, keytest
-  render.py    cell canvas + diffing presenter
-  game.py      loop, judging, sustains, HUD, song list, track picker, results
-  chart.py     format-agnostic model: Note, TempoMap, ParsedChart, Song
-  library.py   song discovery, audio stem decoding/mixing, loading
-  formats/     song.ini, .chart, .mid and .sng readers
-  settings.py  settings saved between runs
-  synth.py     procedural demo song + chart
-tests/         pytest suite; helpers.py exports the demo song as .chart/.mid/.sng fixtures
-```
+termhero is released under the
+[MIT license](https://github.com/jonathan343/termhero/blob/main/LICENSE). The
+built-in songs are MIT-licensed by their author, as described above.
