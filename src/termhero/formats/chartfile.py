@@ -5,14 +5,26 @@
     [ExpertSingle] { 768 = N 0 96   768 = S 2 384 }
 
 N types: 0-4 = green..orange, 5 = forced (HOPO flip), 6 = tap, 7 = open.
-Modifiers (5, 6) don't matter in tap mode, so they are skipped.
+Modifiers (5, 6) don't matter in tap mode, so they are skipped. S 2 events mark
+star power phrases for their difficulty.
 """
 
 from __future__ import annotations
 
 import math
 
-from ..chart import DIFFICULTIES, INSTRUMENTS, MAX_OFFSET, OPEN_LANE, Note, ParsedChart, TempoMap, clean_notes
+from ..chart import (
+    DIFFICULTIES,
+    INSTRUMENTS,
+    MAX_OFFSET,
+    OPEN_LANE,
+    Note,
+    ParsedChart,
+    TempoMap,
+    clean_notes,
+    merge_spans,
+    span_index,
+)
 from . import decode_text
 
 _SECTION_TO_TRACK = {
@@ -76,19 +88,24 @@ def parse_chart(data: bytes | str) -> ParsedChart:
         end_tick = max(end_tick, tick)
     tempo = TempoMap(resolution, tempos, sigs)
 
-    raw_tracks: dict[tuple[str, str], list[tuple[int, int, int]]] = {}
+    raw_tracks: dict[tuple[str, str], tuple[list[tuple[int, int, int]], list[tuple[int, int]]]] = {}
     for name, lines in sections.items():
         track = _SECTION_TO_TRACK.get(name)
         if track is None:
             continue
         notes: list[tuple[int, int, int]] = []
+        star: list[tuple[int, int]] = []
         for line in lines:
             parts = line.replace("=", " ").split()
-            if len(parts) < 4 or parts[1] != "N":
+            if len(parts) < 4 or parts[1] not in ("N", "S"):
                 continue
             try:
                 tick, kind, length = int(parts[0]), int(parts[2]), int(parts[3])
             except ValueError:
+                continue
+            if parts[1] == "S":
+                if kind == 2 and length > 0:
+                    star.append((tick, tick + length))
                 continue
             if 0 <= kind <= 4:
                 lane = kind
@@ -99,16 +116,19 @@ def parse_chart(data: bytes | str) -> ParsedChart:
             notes.append((tick, lane, length))
             end_tick = max(end_tick, tick + length)
         if notes:
-            raw_tracks[track] = notes
+            raw_tracks[track] = (notes, star)
 
-    tracks = {key: notes for key, raw in raw_tracks.items() if (notes := clean_notes(_to_notes(tempo, raw)))}
+    tracks = {
+        key: notes for key, (raw, star) in raw_tracks.items() if (notes := clean_notes(_to_notes(tempo, raw, star)))
+    }
     return ParsedChart(tempo=tempo, tracks=tracks, end_tick=end_tick, metadata=meta, offset=offset)
 
 
-def _to_notes(tempo: TempoMap, notes: list[tuple[int, int, int]]) -> list[Note]:
+def _to_notes(tempo: TempoMap, notes: list[tuple[int, int, int]], star: list[tuple[int, int]]) -> list[Note]:
+    starts, ends = merge_spans(star)
     out = []
     for tick, lane, length in sorted(set(notes)):
         t = tempo.seconds(tick)
         dur = tempo.seconds(tick + length) - t if length > 0 else 0.0
-        out.append(Note(time=t, lane=lane, dur=dur))
+        out.append(Note(time=t, lane=lane, dur=dur, phrase=span_index(starts, ends, tick)))
     return out

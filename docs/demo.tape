@@ -31,7 +31,13 @@ Sleep 2s
 Enter
 Sleep 1.5s
 Enter
-Sleep 16s
+# The first star power phrase, then a jump to the second one, which fills the
+# meter to half. Autoplay presses Enter and star power runs for 16 beats.
+Sleep 8s
+Hide
+Sleep 12s
+Show
+Sleep 11.5s
 
 Hide
 Ctrl+C

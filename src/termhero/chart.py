@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -27,6 +27,7 @@ class Note:
     time: float  # seconds from song start
     lane: int  # 0..4 frets, 5 = open
     dur: float = 0.0  # sustain length in seconds; 0 = tap note
+    phrase: int = -1  # star power phrase on this track, or -1
 
     # Runtime state, reset per play.
     state: int = PENDING
@@ -62,6 +63,59 @@ def clean_notes(notes: list[Note]) -> list[Note]:
     return out
 
 
+def merge_spans(spans: list[tuple[int, int]]) -> tuple[list[int], list[int]]:
+    """Sort and merge overlapping [start, end) spans into parallel start/end lists."""
+    starts: list[int] = []
+    ends: list[int] = []
+    for s, e in sorted(spans):
+        if starts and s < ends[-1]:
+            ends[-1] = max(ends[-1], e)
+        else:
+            starts.append(s)
+            ends.append(e)
+    return starts, ends
+
+
+def span_index(starts: list[int], ends: list[int], tick: int) -> int:
+    """Index of the merged span containing tick, or -1."""
+    i = bisect_right(starts, tick) - 1
+    return i if i >= 0 and tick < ends[i] else -1
+
+
+# Star power for charts that don't mark any: one bar of notes every 16 seconds or so.
+GENERATED_FIRST = 4.0  # seconds after the first note before the first phrase
+GENERATED_SPACING = 16.0  # seconds from one phrase's start to the earliest next one
+GENERATED_NOTES = (3, 16)  # a bar with fewer or more notes is skipped
+
+
+def generate_star_phrases(notes: list[Note], bars: list[float]) -> int:
+    """Mark star power phrases on a track that has none; returns how many were made.
+
+    Each phrase is the notes of one bar. Phrases start at least GENERATED_SPACING apart,
+    skipping bars that are nearly empty or too dense to be fair (fast solos). Without a
+    tempo map (the generated demo song), two-second windows stand in for bars.
+    """
+    if not notes:
+        return 0
+    times = [n.time for n in notes]
+    first, last = times[0], times[-1]
+    if len(bars) < 2:
+        bars = [first + 2.0 * k for k in range(int((last - first) / 2.0) + 2)]
+    count = 0
+    next_at = first + GENERATED_FIRST
+    for start, end in zip(bars, bars[1:], strict=False):
+        if start < next_at:
+            continue
+        lo, hi = bisect_left(times, start), bisect_left(times, end)
+        if not GENERATED_NOTES[0] <= hi - lo <= GENERATED_NOTES[1]:
+            continue
+        for n in notes[lo:hi]:
+            n.phrase = count
+        count += 1
+        next_at = start + GENERATED_SPACING
+    return count
+
+
 class TempoMap:
     """Converts ticks to seconds given tempo changes (microseconds per quarter note)."""
 
@@ -95,6 +149,19 @@ class TempoMap:
     def seconds(self, tick: float) -> float:
         i = bisect_right(self.ticks, tick) - 1
         return self.secs[i] + (tick - self.ticks[i]) * self.us[i] / 1e6 / self.resolution
+
+    def quarter_times(self, end_tick: int) -> list[float]:
+        """The time of every quarter note up to end_tick: the beat star power drains by,
+        whatever the time signature."""
+        times: list[float] = []
+        tick = 0
+        while tick < end_tick and len(times) < MAX_BEAT_LINES:
+            t = self.seconds(tick)
+            if not t <= MAX_CHART_SECONDS:
+                break
+            times.append(t)
+            tick += self.resolution
+        return times
 
     def beat_lines(self, end_tick: int) -> list[tuple[float, bool]]:
         """(time, is_bar_start) for every beat up to end_tick."""
@@ -137,6 +204,7 @@ class Song:
     charter: str = ""
     instrument: str = "guitar"
     difficulty: str = "expert"
+    quarters: list[float] = field(default_factory=list)  # quarter-note times; beat lines stand in if empty
 
     @property
     def duration(self) -> float:

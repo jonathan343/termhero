@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from termhero.chart import HIT, INSTRUMENTS, MISSED, OPEN_LANE, Note, Song
-from termhero.game import ACCENT, LANE_COLORS, Game, Stats
+from termhero.game import ACCENT, LANE_COLORS, Game
 from termhero.library import SongEntry
 from termhero.render import Canvas
 from termhero.term import PRESS, RELEASE, REPEAT, KeyEvent
@@ -33,14 +33,8 @@ def make_game(notes, kitty=True):
     )  # fmt: skip
     g = Game(SimpleNamespace(input=None, kitty=kitty), entries=[], demo=lambda: song, song_dirs=[])
     g.song = song
-    g.stats = Stats()
-    g.first_pending = 0
-    g.sustains = []
-    g.held = set()
-    g.last_press = [-1.0] * 6
-    g.last_hit = [-1.0] * 6
-    g.judgment = None
-    g.clock_floor = -1e9
+    g.beat_times = [t for t, _ in song.beat_lines]
+    g.reset_play_state()
     g.player = FakePlayer()
     return g
 
@@ -474,6 +468,8 @@ def test_details_fit_an_80x24_terminal_and_only_toggle_on_press():
     release(g, "i", 1.2)
     rows = draw_play(g)
     assert [r[:38].rstrip() for r in rows] == [r[:38].rstrip() for r in before]
+    assert rows[9][41:].split() == ["STAR", "POWER", "··········"]
+    assert rows[10][41:].split()[:2] == ["Notes", "0/1"]
     assert rows[11][41:].split() == ["PERFECT", "GREAT", "OK", "MISS", "GHOST"]
     assert rows[12][41:].split() == ["0", "0", "0", "0", "4"]
     assert rows[15][41:] == "Mean +20.0 ms  SD 10.0 ms         n=2"
@@ -596,7 +592,7 @@ def test_minimum_highway_keeps_key_feedback_and_multiplier():
     g.draw_play(c, 0.5)
     assert "".join(c.ch[12]).split() == list("ASDFG")
     assert c.bg[12][c.ch[12].index("A")] == LANE_COLORS[0]
-    assert "".join(c.ch[15]).split() == ["STREAK", "12", "▐" * 10, "×2"]
+    assert "".join(c.ch[15]).split() == ["STREAK", "12", "✶····", "▐" * 10, "×2"]
     assert c.fg[15].count(ACCENT) == 2
 
 

@@ -13,6 +13,7 @@ Color = tuple[int, int, int] | None
 
 # Lower eighth blocks: index k = bottom k/8 of the cell filled.
 LOWER = " ▁▂▃▄▅▆▇█"
+LEFT = " ▏▎▍▌▋▊▉█"
 
 _sgr_cache: dict[tuple[Color, Color, bool], str] = {}
 
