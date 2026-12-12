@@ -53,15 +53,17 @@ notes as they cross the line at the bottom of the highway.
 
 ## Requirements
 
-- macOS or Linux. Windows isn't supported yet.
+- macOS, Linux, or Windows 10 or newer.
 - Python 3.11 or newer. `uvx` installs one for you if needed.
 - A terminal with true color, 80 × 24 or larger for the full HUD. A compact
   layout fits in 40 × 16.
 - For held notes, a terminal that supports the
   [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
-  such as kitty, Ghostty, WezTerm, foot or Alacritty. In other terminals, such
-  as macOS Terminal, termhero falls back to taps and held notes complete on
-  their own. Run `termhero keytest` to see what your terminal reports.
+  such as kitty, Ghostty, WezTerm, foot or Alacritty. On Windows, every
+  terminal works, including Windows Terminal and the classic console. In other
+  terminals, such as macOS Terminal, termhero falls back to taps and held notes
+  complete on their own. Run `termhero keytest` to see what your terminal
+  reports.
 
 ## How to play
 
@@ -107,7 +109,7 @@ and see the timing statistics.
 termhero plays songs in the Clone Hero format. It looks for them in these
 folders, when they exist:
 
-- `$TERMHERO_SONGS` (one or more folders, separated by `:`)
+- `$TERMHERO_SONGS` (one or more folders, separated by `:`, or `;` on Windows)
 - `~/.termhero/songs` (or `$TERMHERO_HOME/songs`)
 - `~/Clone Hero/Songs`, `~/Documents/Clone Hero/Songs` and `~/.clonehero/Songs`
 
@@ -159,7 +161,7 @@ to `~/.termhero/settings.json` (or `$TERMHERO_HOME/settings.json`).
 | --- | --- |
 | `--offset MS` | audio offset in milliseconds; positive means you hear the audio later (saved) |
 | `--speed SECONDS` | how long a note is on screen; lower is faster (saved) |
-| `--no-kitty` | use tap-only input even if the terminal supports the kitty protocol |
+| `--no-kitty` | use tap-only input even if the terminal reports key releases |
 | `--autoplay` | play every note automatically |
 | `--version` | print the version |
 
@@ -170,7 +172,8 @@ to `~/.termhero/settings.json` (or `$TERMHERO_HOME/settings.json`).
 - **Notes feel early or late**: see [Calibrating](#calibrating).
 - **Held notes end early or never register**: run `termhero keytest` and check
   that releases show up. If they don't, your terminal doesn't support the kitty
-  keyboard protocol; use one that does, or play in tap-only mode.
+  keyboard protocol; use one that does, or play in tap-only mode. On Windows,
+  releases always show up.
 - **"Terminal too small"**: enlarge the window to at least 40 × 16, or 80 × 24
   to see the full HUD.
 

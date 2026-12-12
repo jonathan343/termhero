@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import helpers
@@ -39,6 +40,7 @@ def test_a_paste_without_an_end_marker_doesnt_block_input():
     assert parse("\x1b[200~/tmp/a.zip") == []  # still within the timeout: keep waiting
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell quoting; test_wincon covers Windows paths")
 def test_paths_from_text_handles_what_terminals_send(tmp_path, monkeypatch):
     spaced = tmp_path / "My Song.zip"
     spaced.write_bytes(b"")
@@ -82,9 +84,11 @@ def screen(g, w: int = 80, h: int = 24) -> list[str]:
 
 def test_dropping_a_file_on_the_song_list_adds_it(tmp_path, game):
     song = helpers.write_folder(tmp_path / "Downloads" / "My Song", helpers.song(), stems="wav")
-    paste(game, str(song).replace(" ", "\\ "))
+    # macOS and Linux terminals escape spaces in a dropped path; Windows Terminal quotes it.
+    dropped = f'"{song}"' if os.name == "nt" else str(song).replace(" ", "\\ ")
+    paste(game, dropped)
     assert game.adding
-    assert any("+ " in r and "My\\ Song▏" in r and "ADD SONGS" in r for r in screen(game))
+    assert any("+ " in r and dropped[-8:] + "▏" in r and "ADD SONGS" in r for r in screen(game))
     game.song_select_key("enter")
     assert not game.adding
     assert [e.name for e in game.entries] == ["Pentatonic Panic", "Pentatonic Panic", "Zebra"]
@@ -108,11 +112,11 @@ def test_a_key_opens_a_prompt_for_typing_a_path(tmp_path, game):
     game.song_select_key("backspace")
     assert game.add_text == "/nowhere/q.zi"
     game.song_select_key("enter")
-    assert game.message[:2] == ("/nowhere/q.zi: not found", ERROR)
+    assert game.message[:2] == (f"{Path('/nowhere/q.zi')}: not found", ERROR)
     game.song_select_key("a")
     type_keys(game, "~/q.zip")
     game.song_select_key("enter")
-    assert game.message[0] == "~/q.zip: not found"
+    assert game.message[0] == f"{Path('~/q.zip')}: not found"
 
     game.song_select_key("a")
     type_keys(game, "abc")

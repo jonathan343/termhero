@@ -108,7 +108,7 @@ def test_inputs_without_songs_are_errors(tmp_path):
     (tmp_path / "notes.txt").write_text("hi")
     report = add([tmp_path / "photos", tmp_path / "pack.rar", tmp_path / "notes.txt", tmp_path / "missing"],
                  tmp_path / "songs")  # fmt: skip
-    assert [e.split(":")[0] for e in report.errors] == ["photos", "pack.rar", "notes.txt", str(tmp_path / "missing")]
+    assert [e.split(": ")[0] for e in report.errors] == ["photos", "pack.rar", "notes.txt", str(tmp_path / "missing")]
     assert "no songs found" in report.errors[0]
     assert "can't open .rar" in report.errors[1]
 

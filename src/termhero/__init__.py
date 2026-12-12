@@ -49,7 +49,7 @@ def main() -> None:
     )  # fmt: skip
     parser.add_argument("--offset", type=float, help="audio offset in ms, positive = audio heard later (saved)")
     parser.add_argument("--speed", type=float, help="seconds a gem is on screen, lower = faster (saved)")
-    parser.add_argument("--no-kitty", action="store_true", help="force legacy tap-only input")
+    parser.add_argument("--no-kitty", action="store_true", help="force tap-only input, without key releases")
     parser.add_argument("--autoplay", action="store_true", help="hit every note automatically (debug)")
     parser.add_argument("--null-audio", action="store_true", help="silent null audio backend (debug)")
     parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
