@@ -10,6 +10,7 @@ sustains and fret+strum. We probe for support and fall back to tap-only input.
 from __future__ import annotations
 
 import codecs
+import errno
 import os
 import select
 import signal
@@ -163,7 +164,10 @@ class Terminal:
     Restoring the terminal must survive anything: an error halfway through
     setup, a failing write during teardown (e.g. the terminal went away), or
     SIGTERM/SIGHUP, which are turned into SystemExit so cleanup still runs.
+    While restoring, those signals are blocked and deferred until it is done.
     """
+
+    _EXIT_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 
     def __init__(self, alt_screen: bool = True, use_kitty: bool = True, fd: int | None = None) -> None:
         self.fd = sys.stdin.fileno() if fd is None else fd
@@ -173,10 +177,15 @@ class Terminal:
         self._alt_active = False
         self._saved = None
         self._old_handlers: dict[int, object] = {}
+        self._restoring = False
+        self._deferred_signal: int | None = None
+        self.restore_error: str | None = None
         self.input = Input(self.fd)
 
     def __enter__(self) -> Terminal:
         self._saved = termios.tcgetattr(self.fd)
+        self._restoring = False
+        self._deferred_signal = None
         try:
             self._install_signal_handlers()
             tty.setraw(self.fd)
@@ -185,17 +194,29 @@ class Terminal:
                 _write("\x1b[?1049h\x1b[?25l\x1b[2J")
             # The kitty flag stack is per-screen, so probe/push after switching screens.
             if self.input.probe_kitty() and self.use_kitty:
-                self.kitty = True
                 _write(f"\x1b[>{KITTY_FLAGS}u")
-        except BaseException:
-            self._restore()
+                self.kitty = True  # only once pushed: an unmatched pop would eat the caller's state
+        except BaseException as e:
+            if (sig := self._restore()) is not None:
+                raise SystemExit(128 + sig) from e
             raise
         return self
 
     def __exit__(self, *exc) -> None:
-        self._restore()
+        try:
+            sig = self._restore()
+        except SystemExit:
+            # A signal landed in the instant before _restore could defer it, before it
+            # changed anything; restore again (now deferring) and then exit.
+            self._restore()
+            raise
+        if sig is not None:
+            raise SystemExit(128 + sig)
 
-    def _restore(self) -> None:
+    def _restore(self) -> int | None:
+        """Undo everything __enter__ did. Returns a SIGTERM/SIGHUP that arrived meanwhile, if any."""
+        self._restoring = True  # from here the signal handler defers instead of raising
+        blocked = self._block_exit_signals()
         try:
             if self.kitty:
                 self.kitty = False
@@ -203,20 +224,63 @@ class Terminal:
             if self._alt_active:
                 self._alt_active = False
                 _write_quietly("\x1b[0m\x1b[?25h\x1b[?1049l")
+            self._restore_mode()
         finally:
+            if blocked is not None:
+                self._take_pending_signals()
+            self._restore_signal_handlers()
+            if blocked is not None:
+                signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
+            self._restoring = False
+        if self.restore_error:
+            sys.stderr.write(f"termhero: {self.restore_error}\n")
+        sig, self._deferred_signal = self._deferred_signal, None
+        return sig
+
+    def _restore_mode(self) -> None:
+        if self._saved is None:
+            return
+        for _ in range(5):
             try:
-                if self._saved is not None:
-                    termios.tcsetattr(self.fd, termios.TCSAFLUSH, self._saved)
-            except (termios.error, OSError):
-                pass
-            finally:
-                self._restore_signal_handlers()
+                termios.tcsetattr(self.fd, termios.TCSAFLUSH, self._saved)
+                self.restore_error = None
+                return
+            except InterruptedError:
+                continue
+            except termios.error as e:
+                if e.args and e.args[0] == errno.EINTR:
+                    continue
+                self.restore_error = f"couldn't restore terminal settings ({e}); run `reset` if input looks wrong"
+                return
+            except OSError as e:
+                self.restore_error = f"couldn't restore terminal settings ({e}); run `reset` if input looks wrong"
+                return
+        self.restore_error = "couldn't restore terminal settings (interrupted); run `reset` if input looks wrong"
+
+    def _take_pending_signals(self) -> None:
+        """Consume SIGTERM/SIGHUP that arrived while blocked; _restore turns them into an exit."""
+        try:
+            for sig in self._EXIT_SIGNALS:
+                if sig in signal.sigpending():
+                    signal.sigwait({sig})  # returns at once: the signal is already pending
+                    self._deferred_signal = self._deferred_signal or sig
+        except (AttributeError, OSError):
+            pass
+
+    def _block_exit_signals(self):
+        try:
+            return signal.pthread_sigmask(signal.SIG_BLOCK, self._EXIT_SIGNALS)
+        except (AttributeError, ValueError, OSError):
+            return None
 
     def _install_signal_handlers(self) -> None:
         def exit_cleanly(signum, frame):
+            if self._restoring:
+                self._deferred_signal = signum  # don't interrupt cleanup; _restore exits after
+                return
             raise SystemExit(128 + signum)
 
-        for sig in (signal.SIGTERM, signal.SIGHUP):
+        for sig in self._EXIT_SIGNALS:
             try:
                 if signal.getsignal(sig) == signal.SIG_DFL:  # don't override a host app's handler
                     self._old_handlers[sig] = signal.signal(sig, exit_cleanly)

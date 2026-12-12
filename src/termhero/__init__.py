@@ -39,16 +39,18 @@ def main() -> None:
 
     from .game import Game
     from .library import SongEntry, default_song_dirs, scan
+    from .render import printable
     from .settings import Settings, settings_path
     from .synth import demo_song
     from .term import Terminal
 
     dirs = args.paths or default_song_dirs()
-    missing = [str(p) for p in args.paths if not p.exists()]
+    # File names can come from downloads via shell globs: strip control characters before printing.
+    missing = [printable(str(p)) for p in args.paths if not p.exists()]
     if missing:
         sys.exit(f"termhero: not found: {', '.join(missing)}")
     if dirs:
-        print(f"scanning {', '.join(str(d) for d in dirs)}…", flush=True)
+        print(f"scanning {printable(', '.join(str(d) for d in dirs))}…", flush=True)
     entries, errors = scan(dirs)
     demo = SongEntry(path=None, kind="demo", name="Pentatonic Panic", artist="termhero (generated demo)")
     home = str(Path.home())

@@ -17,3 +17,10 @@ def test_control_characters_never_reach_the_terminal():
     assert "Song\x1b" not in out
     assert "\x07" not in out and "\x9b" not in out and "\x7f" not in out
     assert "Song?[2J??31m?é ✓" in out
+
+
+def test_printable_strips_terminal_controls():
+    from termhero.render import printable
+
+    assert printable("song\x1b[2J.sng\x07\x9b") == "song?[2J.sng??"
+    assert printable("Ode To The Mets ✓") == "Ode To The Mets ✓"
