@@ -56,7 +56,10 @@ def main() -> None:
     args = parser.parse_args(argv)
     _require_tty()
 
-    from .game import Game
+    import time
+
+    from .bests import Bests, bests_path
+    from .game import ERROR, Game
     from .library import BUNDLED_SONGS, SongEntry, bundled_songs, default_song_dirs, scan
     from .render import printable
     from .settings import Settings, settings_path
@@ -88,6 +91,7 @@ def main() -> None:
             sys.exit("termhero: --speed must be a number of seconds")
         settings = replace(settings, speed=args.speed)
     settings = settings.normalized()
+    bests, bests_error = Bests.load(bests_path())
 
     with Terminal(use_kitty=not args.no_kitty) as term:
         game = Game(
@@ -101,7 +105,10 @@ def main() -> None:
             save_settings=lambda s: s.save(path),
             autoplay=args.autoplay,
             null_audio=args.null_audio,
+            bests=bests,
         )
+        if bests_error:
+            game.message = (bests_error, ERROR, time.perf_counter())
         game.run()
     if game.save_error:
         print(f"termhero: {game.save_error}", file=sys.stderr)

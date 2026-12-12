@@ -94,6 +94,23 @@ each phrase you complete while it's on keeps it going for 8 beats more.
 Charts that don't mark star power get a phrase of one bar about every 16
 seconds.
 
+### Personal bests
+
+termhero remembers your best on every song, instrument and difficulty. A run
+is a new best when it scores higher than any before it, and the results screen
+celebrates it, with how much you gained. Your best accuracy and longest streak are
+kept too, even when they come from different runs, and a flawless run (every note
+hit without breaking your streak) earns a badge that stays. The song list shows
+each song's best accuracy, or ✓ for a flawless run, for the instrument and
+difficulty you last played, and the highlighted song's full best at the bottom.
+The track picker shows your best accuracy on every difficulty, and the best
+score and streak for
+the track you select.
+
+Only finished songs count: a song ended early with `q` and autoplay runs aren't
+saved. Bests belong to the chart itself, so they survive moving or renaming
+your library, and an edited chart starts fresh.
+
 ### Calibrating
 
 Every audio setup adds some delay, and Bluetooth headphones can add 150 ms or
@@ -155,7 +172,8 @@ Only add songs you have the right to use.
 ## Settings
 
 termhero saves your audio offset, note speed and last instrument and difficulty
-to `~/.termhero/settings.json` (or `$TERMHERO_HOME/settings.json`).
+to `~/.termhero/settings.json` (or `$TERMHERO_HOME/settings.json`), and your
+personal bests to `bests.json` next to it.
 
 | Option | Description |
 | --- | --- |

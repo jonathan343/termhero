@@ -12,10 +12,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .audio import NoAudioDevice, Player
+from .bests import Best, Bests, Outcome
 from .chart import DIFFICULTIES, HIT, INSTRUMENTS, MISSED, OPEN_LANE, PENDING, Note, Song, generate_star_phrases
 from .library import PreparedSong, SongEntry, load, prepare, scan, songs_home
 from .render import LEFT, LOWER, Canvas, Color, Presenter, printable
 from .settings import OFFSET_LIMIT_MS, Settings
+from .synth import SR as FANFARE_SR
+from .synth import celebration
 from .term import PRESS, RELEASE, REPEAT, KeyEvent, Terminal
 
 LANE_KEYS = ["a", "s", "d", "f", "g", "space"]  # index 5 = open notes
@@ -34,6 +37,7 @@ SEP = (66, 56, 83)
 BEAT_LINE = (57, 48, 72)
 BAR_LINE = (90, 75, 111)
 TEXT = (250, 246, 237)
+WHITE = (255, 255, 255)  # only for a glint on a badge
 DIM = (169, 158, 188)
 ACCENT = (218, 255, 84)
 LILAC = (191, 160, 255)
@@ -113,8 +117,8 @@ def draw_score(c: Canvas, x: int, y: int, width: int, score: str) -> None:
         c.text(x, y + i, row, ACCENT)
 
 
-def masthead(c: Canvas, x: int, y: int, width: int, compact: bool = False) -> int:
-    """Return the first free row below the logo."""
+def masthead(c: Canvas, x: int, y: int, width: int, compact: bool = False, dance: float | None = None) -> int:
+    """Return the first free row below the logo. dance: seconds into a celebration, to bounce the spectrum."""
     if width < 55 or c.h < 20 or compact:
         c.text(x, y, "TERM", TEXT, bold=True)
         c.text(x + 4, y, "HERO", ACCENT, bold=True)
@@ -128,6 +132,10 @@ def masthead(c: Canvas, x: int, y: int, width: int, compact: bool = False) -> in
     if width >= 58 + len(peaks):
         for i, peak in enumerate(peaks):
             col = mix(LILAC, PINK, i / (len(peaks) - 1))
+            if dance is not None and dance < Game.FIREWORKS:  # a bounce, then a sway while it's on screen
+                peak = round(peak * (0.35 + 0.65 * abs(math.sin(dance * 7 + i * 1.3))))
+            elif dance is not None:
+                peak = round(peak * (0.75 + 0.25 * math.sin(dance * 2.2 + i * 0.9)))
             for j in range(3):
                 c.set(x + width - len(peaks) + i, y + 2 - j, LOWER[min(8, max(0, peak - j * 8))], col)
     return y + 3
@@ -205,6 +213,7 @@ class Game:
         save_settings: Callable[[Settings], None] = lambda s: None,
         autoplay: bool = False,
         null_audio: bool = False,
+        bests: Bests | None = None,
     ) -> None:
         self.term = term
         self.inp = term.input
@@ -226,6 +235,8 @@ class Game:
         self.input_name = getattr(term, "input_name", "Kitty" if term.kitty else "Legacy")
         self.stats = Stats()
         self.player: Player | None = None
+        self.fanfare: Player | None = None
+        self.results_at: float | None = None  # when the results screen opened, for its animation
         self.fps = 0.0
         self.details = False
         self.setting_notice = ""
@@ -245,6 +256,9 @@ class Game:
                 time.perf_counter(),
             )
         self.last_track = (self.settings.instrument, self.settings.difficulty)
+        self.bests = bests if bests is not None else Bests()
+        self.outcome: Outcome | None = None  # how the last run compared with the player's best
+        self.ended_early = False
 
     # -- top level ------------------------------------------------------------
 
@@ -256,10 +270,17 @@ class Game:
                 if song is None:
                     continue
                 while True:
-                    if self.play(song) == "error":
+                    result = self.play(song)
+                    if result == "error":
                         break  # back to the song list, which shows the error
+                    self.record_run(result)
                     self.persist()  # after every song, so a crash later loses nothing
-                    if self.menu(self.draw_results, self.results_key) == "back":
+                    self.open_results()
+                    try:
+                        choice = self.menu(self.draw_results, self.results_key, self.results_frame)
+                    finally:
+                        self.stop_fanfare()
+                    if choice == "back":
                         break
         except Quit:
             return
@@ -283,13 +304,38 @@ class Game:
                 # screen is left to show it on.
                 self.save_error = f"could not save settings: {e}"
                 self.message = (self.save_error, ERROR, time.perf_counter())
+        try:
+            self.bests.save()
+        except (OSError, ValueError) as e:
+            self.save_error = f"could not save personal bests: {e}"
+            self.message = (self.save_error, ERROR, time.perf_counter())
+
+    def record_run(self, result: str) -> None:
+        """Compare a finished run with the player's best. Autoplay and songs ended early don't count."""
+        s, song = self.stats, self.song
+        self.outcome = None
+        self.ended_early = result == "quit"
+        judged = s.hits + s.counts["MISS"]
+        if result != "done" or self.autoplay or not song.chart_id or not judged:
+            return
+        run = Best(
+            score=round(s.score),
+            accuracy=round(s.hits / judged * 100, 1),
+            streak=s.best_streak,
+            full_combo=s.counts["MISS"] == 0 and s.best_streak == s.hits,  # no misses, streak never broken
+        )
+        self.outcome = self.bests.record(song.chart_id, song.instrument, song.difficulty, run)
 
     def open_song(self, entry: SongEntry) -> Song | None:
         if entry.kind == "demo":
-            return self.busy(entry, "generating song…", lambda: self.demo())
+            song = self.busy(entry, "generating song…", lambda: self.demo())
+            if song is not None:
+                self.bests.remember(entry, song.chart_id)
+            return song
         prepared = self.busy(entry, "reading chart…", lambda: prepare(entry))
         if prepared is None:
             return None
+        self.bests.remember(entry, prepared.chart_id)
         choice = self.track_select(prepared)
         if choice is None:
             return None
@@ -322,10 +368,15 @@ class Game:
         c.text(x + 7, y + 6, clip(msg, width - 7), ACCENT)
         self.presenter.present(c)
 
-    def menu(self, draw: Callable[[Canvas], None], on_key: Callable[[str], object]):
-        """Run a menu screen until on_key returns something other than None."""
+    def menu(
+        self,
+        draw: Callable[[Canvas], None],
+        on_key: Callable[[str], object],
+        frame: Callable[[], float] = lambda: 1 / 30,
+    ):
+        """Run a menu screen until on_key returns something other than None. frame: seconds between redraws."""
         while True:
-            for ev in self.inp.read(1 / 30):
+            for ev in self.inp.read(frame()):
                 if ev.kind == RELEASE:
                     continue
                 if ev.key == "ctrl+c":
@@ -487,6 +538,14 @@ class Game:
         padding = 0 if dense else 1
         inset = max(0, (c.h - max(24, 13 + 2 * len(self.entries))) // 2)
         y = masthead(c, x, inset + padding, w, compact=dense and w < 71) + padding
+        # Give short libraries room to breathe. Large libraries fit a full Page Down.
+        list_h = max(1, c.h - 2 * inset - (8 if dense else 13))
+        step = 2 if len(items) * 2 <= list_h else 1
+        stacked = step == 2 and w < 55
+        top = max(0, min(self.sel - list_h // 2, len(items) - list_h))
+        shown = items[top : top + list_h]
+        # Each song's best on the track Enter would pick: its accuracy, or ✓ for a flawless run.
+        bests = [self.bests.for_entry(entry, *self.last_track) for entry in shown]
         count = f"{len(items)} of {len(self.entries)} songs" if self.searching or self.query else f"{len(items)} songs"
         if self.adding:
             label = "ADD SONGS"
@@ -502,15 +561,22 @@ class Game:
             c.text(x, y, "/ " + query[-max(1, w - len(count) - 4) :], ACCENT, bold=True)
             c.text(x + w - len(count), y, count, DIM)
         else:
-            section(c, x, y, w, "SONG SELECT", count)
+            inst, diff = self.last_track
+            note = f"{count} · bests on {INSTRUMENTS[inst][0]} {diff.title()}"
+            section(c, x, y, w, "SONG SELECT", note if any(bests) and w >= 60 else count)
 
-        # Give short libraries room to breathe. Large libraries fit a full Page Down.
-        list_h = max(1, c.h - 2 * inset - (8 if dense else 13))
-        step = 2 if len(items) * 2 <= list_h else 1
-        stacked = step == 2 and w < 55
-        top = max(0, min(self.sel - list_h // 2, len(items) - list_h))
         digits = max(2, len(str(len(items))))
-        for row, entry in enumerate(items[top : top + list_h]):
+        rights = []
+        for entry in shown:
+            tag = "DEMO" if entry.kind == "demo" else "BUILT-IN" if entry.builtin else ""
+            duration = mmss(entry.length_ms / 1000) if entry.length_ms else ""
+            charter = clip(entry.charter, min(18, w // 3 - len(duration) - 2))
+            rights.append((tag, tag or "  ".join(t for t in (charter, duration) if t)))
+        # Bests line up in a column; on a narrow screen a best takes the place of the tag or charter.
+        narrow = w < 60
+        column = not narrow and any(bests)
+        best_x = x + w - 1 - max(len(r) for _, r in rights) - 2 - 6 if column else x + w
+        for row, entry in enumerate(shown):
             i = top + row
             yy = y + step * (row + 1) - int(stacked)
             selected = i == self.sel
@@ -519,12 +585,19 @@ class Game:
                 c.fill(x, yy, w, 2 if stacked else 1, ACCENT)
                 c.set(x, yy, "›", INK, bold=True)
             c.text(x + 2, yy, f"{i + 1:0{digits}}", sub)
-            tag = "DEMO" if entry.kind == "demo" else "BUILT-IN" if entry.builtin else ""
-            duration = mmss(entry.length_ms / 1000) if entry.length_ms else ""
-            charter = clip(entry.charter, min(18, w // 3 - len(duration) - 2))
-            right = tag or "  ".join(t for t in (charter, duration) if t)
+            (tag, right), best = rights[row], bests[row]
+            mark = ("✓" if best.full_combo else f"{best.accuracy:.1f}%") if best else ""
+            if mark and narrow:
+                right, tag = mark, ""
             end = x + w - len(right) - 1
-            c.text(end, yy, right, sub if selected or not tag else LILAC)
+            if mark and narrow:
+                c.text(end, yy, right, INK if selected else ACCENT, bold=best.full_combo)
+            else:
+                c.text(end, yy, right, sub if selected or not tag else LILAC)
+            if column:  # every row leaves the column free, so titles and artists stay aligned
+                end = min(end, best_x)
+                fc = bool(best and best.full_combo)
+                c.text(best_x + 6 - len(mark), yy, mark, INK if selected else ACCENT, bold=fc)
             start = x + digits + 4
             room = end - start - 2
             if stacked:
@@ -547,6 +620,8 @@ class Game:
             c.text(x, foot, clip(self.message[0], w), self.message[1])
         elif now < self.notice_until:
             self._center(c, foot, self.setting_notice, LILAC)
+        elif (best_line := self.highlighted_best(items, w)) and not self.adding:
+            self._center(c, foot, best_line, LILAC)
         elif builtins_only and not (self.adding or self.searching or self.query):
             self._center(c, foot, "Drop a .sng, .zip or song folder here", DIM)
         if not self.kitty:
@@ -561,6 +636,22 @@ class Game:
         else:
             keys = [("Enter", "play"), ("/", "search"), ("A", "add"), ("Q", "quit")]
         hints(c, c.h - inset - (1 if dense or w < 71 else 2), keys)
+
+    def highlighted_best(self, items: list[SongEntry], width: int) -> str:
+        """The highlighted song's best: on the track Enter would pick, or else the first one played."""
+        if not items:
+            return ""
+        entry = items[self.sel]
+        tracks = [self.last_track, *((i, d) for i in INSTRUMENTS for d in DIFFICULTIES)]
+        for inst, diff in tracks:
+            if best := self.bests.for_entry(entry, inst, diff):
+                break
+        else:
+            return ""
+        track = f"{INSTRUMENTS[inst][0]} {diff.title()}"
+        acc = "flawless" if best.full_combo else f"{best.accuracy:.1f}%"
+        full = "   ·   ".join([f"Best {format_score(best.score)}", acc, f"streak {best.streak}", track])
+        return full if len(full) <= width else f"Best {acc} · {track}"
 
     # -- track select -------------------------------------------------------------
 
@@ -633,8 +724,21 @@ class Game:
                     fg = INK if on else TEXT if count is not None else DIM
                     c.text(x + label_w + k * col_w, yy, cell.center(col_w), fg, ACCENT if on else False, bold=on)
 
-            yy = y + step * len(insts) + (2 if roomy or len(insts) <= 3 else 1)
+            yy = y + step * len(insts) + 1
             choice = (insts[cursor[0]], DIFFICULTIES[cursor[1]])
+            chart = getattr(prepared, "chart_id", "")
+            row = [self.bests.get(chart, choice[0], d) for d in DIFFICULTIES] if chart else []
+            if any(row):  # the instrument's best on every difficulty: accuracy, or ✓ for a flawless run
+                c.text(x, yy, "BEST", LILAC, bold=True)
+                for k, best in enumerate(row):
+                    cell = ("✓" if best.full_combo else f"{best.accuracy:.1f}%") if best else "·"
+                    if best and len(cell) >= col_w:
+                        cell = f"{best.accuracy:.0f}%"
+                    color = ACCENT if best and k == cursor[1] else LILAC if best else SEP
+                    c.text(x + label_w + k * col_w, yy, cell.center(col_w), color, bold=bool(best and best.full_combo))
+                yy += 1
+            if (roomy or len(insts) <= 3) and yy < bottom - 5:
+                yy += 1
             if choice in notes:
                 track = notes[choice]
                 opens = sum(1 for n in track if n.lane == OPEN_LANE)
@@ -642,7 +746,11 @@ class Game:
                 self._center(c, yy, f"{len(track)} note{'s' * (len(track) != 1)}   ·   {mmss(length)}", TEXT)
                 if opens:
                     self._center(c, yy + 1, f"{opens} open note{'s' * (opens != 1)} on Space", LILAC)
-                if yy + 3 <= bottom - 5:
+                last = yy + bool(opens)
+                if best := self.bests.get(chart, *choice):  # accuracy is in the row above
+                    last += 1
+                    self._center(c, last, f"Best {format_score(best.score)}   ·   streak {best.streak}", ACCENT)
+                if max(last + 2, yy + 3) <= bottom - 5:
                     # Preview the fret colours before the song starts.
                     left = (c.w - HIGHWAY_W) // 2
                     for lane in range(5):
@@ -1330,6 +1438,167 @@ class Game:
         s = s[: c.w]
         c.text(max(0, (c.w - len(s)) // 2), y, s, col, bold=bold)
 
+    # -- celebration ---------------------------------------------------------------
+    # A saved run's score counts up. NEW BEST stamps in the moment the count passes the old
+    # best, and FLAWLESS when it lands. Beating a best, or a first flawless run, also gets
+    # fireworks, a dancing spectrum and a fanfare. Nothing waits on it: keys work throughout.
+
+    COUNT_UP = 1.2  # seconds for the score to count up
+    FLASH = 0.5  # seconds a badge flashes after it stamps in
+    BURSTS = ((0.0, 0.18, 0.55), (0.3, 0.82, 0.45), (0.65, 0.5, 0.25), (1.0, 0.3, 0.3))  # delay, x, y
+    VOLLEYS = 5  # the bursts go off this many times, each volley in new places
+    VOLLEY_GAP = 1.6  # seconds between volleys
+    SPARK_LIFE = 1.4
+    FANFARES = 5  # the fanfare plays with this many volleys (every one), back to back
+    FIREWORKS = (VOLLEYS - 1) * VOLLEY_GAP + BURSTS[-1][0] + SPARK_LIFE  # seconds of fireworks after the count lands
+
+    @property
+    def celebrating(self) -> bool:
+        o = self.outcome
+        return bool(o and ((o.new_score and o.previous) or o.first_full_combo))
+
+    def open_results(self) -> None:
+        self.results_at = time.perf_counter()
+        if not self.celebrating:
+            return
+        try:  # timed to land with the count; a missing device just means a silent celebration
+            sound = self.celebration_sound()
+            self.fanfare = Player(sound, None, FANFARE_SR, lead_in=self.COUNT_UP, null_backend=self.null_audio)
+            self.fanfare.start()
+        except Exception:
+            self.stop_fanfare()
+
+    @classmethod
+    def celebration_sound(cls):
+        """The fanfare with each of the first volleys, and a pop as each burst goes off. Made once."""
+        if not hasattr(cls, "_celebration_sound"):
+            pops = tuple(v * cls.VOLLEY_GAP + d for v in range(cls.VOLLEYS) for d, _, _ in cls.BURSTS)
+            fanfares = tuple(v * cls.VOLLEY_GAP for v in range(cls.FANFARES))  # one per volley, as long as a volley
+            cls._celebration_sound = celebration(fanfares, pops)
+        return cls._celebration_sound
+
+    def stop_fanfare(self) -> None:
+        if self.fanfare is not None:
+            try:
+                self.fanfare.close()
+            except Exception:
+                pass
+            self.fanfare = None
+
+    def results_frame(self) -> float:
+        """Redraw as smoothly as play while sparks fly, then at the menus' usual pace."""
+        return 1 / 60 if self.results_age() < self.COUNT_UP + self.FIREWORKS + 0.2 else 1 / 30
+
+    def results_age(self) -> float:
+        """Seconds since the results opened: big (the animation is over) when nothing was saved."""
+        if self.outcome is None or self.results_at is None:
+            return 1e9
+        return time.perf_counter() - self.results_at
+
+    def counted_score(self, age: float) -> int:
+        p = min(1.0, age / self.COUNT_UP)
+        return round(self.stats.score * (1 - (1 - p) ** 3))  # ease out: fast, then settling
+
+    def stamp_at(self, text: str) -> float:
+        """When a badge stamps in: NEW BEST as the count passes the old best, the rest as it lands."""
+        o = self.outcome
+        if text != "NEW BEST" or not o or not o.previous or self.stats.score <= 0:
+            return self.COUNT_UP
+        ratio = min(1.0, o.previous.score / self.stats.score)
+        return self.COUNT_UP * (1 - (1 - ratio) ** (1 / 3))
+
+    def draw_badge(self, c: Canvas, x: int, y: int, text: str, bg: Color, age: float) -> None:
+        """Nothing until the badge stamps in, then a few flashes, then a shine every couple of seconds."""
+        label = f" {text} "
+        since = age - self.stamp_at(text)
+        if since < 0:
+            return
+        if since < self.FLASH and int(since / 0.1) % 2 == 0:
+            c.text(x, y, label, bg, TEXT, bold=True)
+            return
+        c.text(x, y, label, INK, bg, bold=True)
+        if self.results_at is None or self.outcome is None:
+            return  # a still screen (tests, or nothing saved)
+        # A highlight sweeps left to right, then rests: 0.6 s across, every 2.4 s.
+        sweep = ((age - self.COUNT_UP - self.FLASH) % 2.4) / 0.6
+        if age < self.COUNT_UP + self.FLASH or sweep > 1:
+            return
+        # A white core with darker edges either side: citron is nearly as light as white,
+        # so a plain highlight would barely show on NEW BEST.
+        centre = -3 + sweep * (len(label) + 6)
+        for k, ch in enumerate(label):
+            d = abs(k - centre)
+            if d < 1.5:
+                c.set(x + k, y, ch, INK, mix(bg, WHITE, 1 - d / 1.5 * 0.6), bold=True)
+            elif d < 3:
+                c.set(x + k, y, ch, INK, mix(bg, INK, 0.3 * (1 - (d - 1.5) / 1.5)), bold=True)
+
+    def draw_fireworks(self, c: Canvas, age: float) -> None:
+        """Sparks bursting over the screen, drawn only on empty cells so no text is covered."""
+        if not self.celebrating:
+            return
+        t0 = age - self.COUNT_UP
+        colors = (ACCENT, PINK, STAR, LILAC)
+        if t0 > self.FIREWORKS - 0.4 and self.results_at is not None:
+            self.draw_twinkles(c, t0, colors)
+        for v in range(self.VOLLEYS):
+            for n, (delay, fx, fy) in enumerate(self.BURSTS):
+                self.draw_burst(c, t0 - v * self.VOLLEY_GAP - delay, fx, fy, v, n * 5 + v * 2, colors)
+
+    def draw_burst(self, c: Canvas, life: float, fx: float, fy: float, volley: int, k: int, colors) -> None:
+        """One burst of sparks, life seconds after it went off. Each volley mirrors and shifts the last."""
+        if not 0 <= life < self.SPARK_LIFE:
+            return
+        if volley % 2:
+            fx = 1 - fx
+        ox, oy = ((fx + 0.13 * volley) % 1) * c.w, fy * c.h
+        for i in range(32):
+            angle = (i + 0.37 * k) / 32 * math.tau + math.sin(i * 12.9898 + k) * 0.2
+            speed = 9 + 7 * abs(math.sin(i * 78.233 + k * 3.1))
+            px = ox + math.cos(angle) * speed * life
+            py = oy + math.sin(angle) * speed * life * 0.5 + 5 * life * life  # cells are tall: half speed down
+            fade = life / self.SPARK_LIFE
+            ch = "*" if fade < 0.4 else "+" if fade < 0.7 else "·"  # in every terminal font
+            col = colors[(i + k) % len(colors)]
+            xi, yi = round(px), round(py)
+            if 0 <= xi < c.w and 0 <= yi < c.h and c.ch[yi][xi] == " ":
+                c.set(xi, yi, ch, mix(col, INK, max(0.0, fade - 0.5)), bold=fade < 0.4)
+
+    def draw_twinkles(self, c: Canvas, t0: float, colors: tuple[Color, ...]) -> None:
+        """After the fireworks, a few sparks keep twinkling in empty cells while the results are up."""
+        for lane in range(6):  # six twinkles at a time, each on its own 1.2 s cycle
+            cycle, phase = divmod(t0 / 1.2 + lane / 6, 1.0)
+            seed = int(cycle) * 6 + lane
+            xi = int(abs(math.sin(seed * 12.9898)) * 43758.5453) % c.w
+            yi = int(abs(math.sin(seed * 78.233)) * 24634.6345) % c.h
+            if c.ch[yi][xi] != " ":
+                continue
+            ch = "·+*+·"[min(4, int(phase * 5))]
+            c.set(xi, yi, ch, mix(colors[seed % len(colors)], INK, abs(phase - 0.5)), bold=ch == "*")
+
+    def result_badges(self) -> list[tuple[str, Color]]:
+        """The moments worth a screenshot: a new best score, and a flawless run (no misses, streak never broken)."""
+        o = self.outcome
+        badges = []
+        if o and (o.new_score or o.first_play):
+            badges.append(("NEW BEST", ACCENT))
+        if o and o.run.full_combo:
+            badges.append(("FLAWLESS", PINK))
+        return badges
+
+    def best_note(self, width: int) -> str:
+        """One quiet line about the best: the one to beat, or why this run didn't count."""
+        o = self.outcome
+        if o is None:
+            if self.autoplay:
+                return "Autoplay · not saved"
+            return "Ended early · not saved" if self.ended_early else ""
+        if o.previous is None:
+            return ""
+        label = "Previous best" if o.new_score else "Best"
+        score = format_score(o.previous.score)
+        return f"{label}{score:>{max(1, width - len(label))}}"
+
     def draw_results(self, c: Canvas) -> None:
         s = self.stats
         judged = s.hits + s.counts["MISS"]
@@ -1338,20 +1607,53 @@ class Game:
         x = (c.w - w) // 2
         roomy = c.h >= 22 and w >= 60
         y = max(0, (c.h - (22 if roomy else 16)) // 2)
+        age = self.results_age()
+        landed = age >= self.COUNT_UP
+        score = format_score(self.counted_score(age))
+        dancing = self.celebrating and age >= self.COUNT_UP and self.results_at is not None
         if roomy:
-            y = masthead(c, x, y, w) + 1
+            y = masthead(c, x, y, w, dance=age - self.COUNT_UP if dancing else None) + 1
         section(c, x, y, w, "RESULTS", self.song.track_label)
         c.text(x, y + 1, clip(self.song.title, w), TEXT, bold=True)
         y += 3 if roomy else 2
+        o = self.outcome
+        new_acc = bool(o and o.new_accuracy) and landed
+        new_streak = bool(o and o.new_streak) and landed
+        badges = self.result_badges()
         if roomy:
             c.text(x, y, "SCORE", DIM)
-            draw_score(c, x, y + 1, w - 26, format_score(s.score))
+            bx = x + 7
+            for text, bg in badges:
+                self.draw_badge(c, bx, y, text, bg, age)
+                bx += len(text) + 3
+            if o and o.new_score and o.previous and landed:
+                c.text(bx, y, f"+{format_score(s.score - o.previous.score)}", ACCENT, bold=True)
+            c.text(x + w - 24, y, self.best_note(24), DIM)
+            # A row of space under the badges, so a citron badge doesn't run into the citron digits.
+            draw_score(c, x, y + 1 + bool(badges), w - 26, score)
             c.text(x + w - 24, y + 1, f"Accuracy      {acc:>9.1f}%", TEXT, bold=True)
             c.text(x + w - 24, y + 3, f"Best streak   {s.best_streak:>10}", TEXT, bold=True)
+            if new_acc:  # the value itself turns citron, with a word to say why
+                c.text(x + w - 10, y + 1, f"{acc:>9.1f}%", ACCENT, bold=True)
+                c.text(x + w - 8, y + 2, "new best", ACCENT)
+            if new_streak:
+                c.text(x + w - 10, y + 3, f"{s.best_streak:>10}", ACCENT, bold=True)
+                c.text(x + w - 8, y + 4, "new best", ACCENT)
             y += 5
         else:
-            self._center(c, y, f"Score   {format_score(s.score)}", ACCENT, bold=True)
+            self._center(c, y, f"Score   {score:>{len(format_score(s.score))}}", ACCENT, bold=True)
             self._center(c, y + 1, f"Accuracy {acc:.1f}%   Best streak {s.best_streak}")
+            if badges:
+                gain = f"+{format_score(s.score - o.previous.score)}" if o and o.new_score and o.previous else ""
+                size = sum(len(t) + 4 for t, _ in badges) + len(gain) - (0 if gain else 2)
+                bx = (c.w - size) // 2
+                for t, bg in badges:
+                    self.draw_badge(c, bx, y + 2, t, bg, age)
+                    bx += len(t) + 4
+                if landed:
+                    c.text(bx, y + 2, gain, ACCENT, bold=True)
+            else:
+                self._center(c, y + 2, self.best_note(w), DIM)
             y += 3
         self.draw_counts(c, x, y, w)
         if s.sustains_done or s.sustains_dropped:
@@ -1376,3 +1678,4 @@ class Game:
         elif len(s.all_errors) >= 5:
             self._center(c, y + 7, self.offset_label, TEXT)
         hints(c, y + 9, [("Space", "play again"), ("Esc", "song list")])
+        self.draw_fireworks(c, age)
