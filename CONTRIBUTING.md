@@ -115,9 +115,11 @@ scripts/       maintenance scripts
 The built-in songs come from Sectoid's Frets on Fire song pack, released under
 the MIT license and packaged by Debian as `fretsonfire-songs-sectoid`.
 `scripts/bundle_sectoid.py` rebuilds `src/termhero/songs/` from that pack: it
-copies the audio unchanged, names the chart's guitar track, generates Easy
-charts from Medium, tidies `song.ini` and keeps the license in each song
-folder. Its docstring has the download and extraction commands.
+copies the audio unchanged, names the chart's guitar track, generates the
+missing lower difficulties (Easy from Medium, or Medium and Easy from Hard),
+writes `song.ini` with each song's length and preview start, and keeps the
+license in each song folder. Its docstring has the download and extraction
+commands, and a rebuild reproduces the bundled songs exactly.
 
 New built-in songs must be licensed for redistribution, such as MIT, CC0 or
 CC BY. Include their license and credit them in the README.

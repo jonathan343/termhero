@@ -37,7 +37,7 @@ def main() -> None:
 
     parser = _Parser(
         prog="termhero",
-        description="A guitar rhythm game for your terminal. Comes with three songs and plays Clone Hero songs "
+        description="A guitar rhythm game for your terminal. Comes with four songs and plays Clone Hero songs "
         "(folders or .sng files).",
         epilog="Other commands: `termhero add PATH...` adds songs to your library, and `termhero keytest` "
         "shows which key events your terminal reports.",

@@ -13,7 +13,7 @@ from termhero.synth import SR, demo_length, demo_song
 
 def test_bundled_songs_are_found_in_order():
     songs = bundled_songs()
-    assert [s.name for s in songs] == ["War of Freedom", "Escape from Chaosland", "Metal Madness"]
+    assert [s.name for s in songs] == ["War of Freedom", "Escape from Chaosland", "Metal Madness", "Feelings"]
     assert all(s.builtin and s.artist == "Sectoid" for s in songs)
 
 
@@ -32,9 +32,18 @@ def test_easy_charts_are_three_lanes_and_sparser_than_medium():
         assert min(b.time - a.time for a, b in pairwise(easy)) >= 0.3
 
 
+def test_generated_medium_charts_are_four_lanes_and_sparser_than_hard():
+    # Feelings came with only Hard and Expert: Medium is one note a beat from Hard.
+    (song,) = [s for s in bundled_songs() if s.name == "Feelings"]
+    chart = prepare(song).chart
+    medium, hard = chart.tracks[("guitar", "medium")], chart.tracks[("guitar", "hard")]
+    assert {n.lane for n in medium} <= {0, 1, 2, 3} and len(medium) < len(hard)
+    assert min(b.time - a.time for a, b in pairwise(medium)) >= 60 / 95 - 0.01  # a beat at 95 BPM
+
+
 def test_every_bundled_song_carries_its_license():
     folders = [p for p in BUNDLED_SONGS.iterdir() if p.is_dir()]
-    assert len(folders) == 3
+    assert len(folders) == 4
     for folder in folders:
         text = " ".join((folder / "LICENSE").read_text().split())
         assert "Carlos Viola Iborra" in text and "Permission is hereby granted" in text

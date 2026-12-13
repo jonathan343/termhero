@@ -38,7 +38,7 @@ notes as they cross the line at the bottom of the highway.
 
 ## Features
 
-- **Three built-in songs**, each charted from Easy to Expert.
+- **Four built-in songs**, each charted from Easy to Expert.
 - **Your Clone Hero library**: song folders and `.sng` files for Guitar, Bass,
   Rhythm, Guitar Co-op and Keys, found automatically in the usual places.
 - **Real held notes**: termhero reads key presses and releases, so you hold
@@ -230,10 +230,12 @@ it.
 | War of Freedom | Sectoid | Easy, Medium, Hard, Expert |
 | Escape from Chaosland | Sectoid | Easy, Medium, Hard, Expert |
 | Metal Madness | Sectoid | Easy, Medium, Hard, Expert |
+| Feelings | Sectoid | Easy, Medium, Hard, Expert |
 
 The songs, performances and charts are Copyright (c) 2006/2007 Carlos Viola
 Iborra (Sectoid), released for Frets on Fire under the MIT license. termhero
-generated the Easy charts from the Medium ones; the audio is unchanged. See
+generated the Easy charts from the Medium ones, and Feelings' Medium and Easy
+charts from its Hard one; the audio is unchanged. See
 [CONTRIBUTING.md](https://github.com/jonathan343/termhero/blob/main/CONTRIBUTING.md#built-in-songs)
 for how they're built.
 
