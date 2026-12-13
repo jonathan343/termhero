@@ -292,3 +292,56 @@ def test_results_report_star_power(width, height):
     g.draw_results(c)
     screen = "\n".join("".join(r) for r in c.ch)
     assert "Star power   2 of 3 phrases   used 1×" in screen
+
+
+def _rows(g, w=80, h=24):
+    return ["".join(r) for r in _screen(g, w, h).ch]
+
+
+@pytest.fixture
+def perf(monkeypatch):
+    import termhero.game as game_module
+
+    now = [50.0]
+    monkeypatch.setattr(game_module.time, "perf_counter", lambda: now[0])
+    return now
+
+
+def test_the_highway_says_which_key_once_star_power_is_ready(perf):
+    notes = [Note(1.0 + i, 0, phrase=i) for i in range(3)] + [Note(30.0, 1)]
+    g = make_game(notes)
+    press(g, "a", 1.0)  # a quarter: not ready yet
+    assert not any("STAR POWER" in r[:38] for r in _rows(g))
+    press(g, "a", 2.0)  # half: ready
+    rows = _rows(g)
+    assert "ENTER · STAR POWER" in rows[4][:38]  # over the highway, where the eyes are
+    perf[0] += 1.0
+    assert "ENTER · STAR POWER" in _rows(g)[4]
+    perf[0] += 1.1
+    assert "ENTER · STAR POWER" not in _rows(g)[4]  # gone after two seconds
+    press(g, "a", 3.0)  # another phrase while still unspent: a reminder
+    assert "ENTER · STAR POWER" in _rows(g)[4]
+    press(g, "enter", 3.1)
+    assert "ENTER · STAR POWER" not in _rows(g)[4]  # spent
+
+
+def test_no_star_power_cue_in_autoplay_or_while_paused(perf):
+    notes = [Note(1.0 + i, 0, phrase=i) for i in range(2)] + [Note(30.0, 1)]
+    g = make_game(notes)
+    g.autoplay = True
+    g.complete_phrase(1.0)
+    g.complete_phrase(2.0)
+    assert g.star_cue < 0
+    g.autoplay = False
+    g.stats.star_meter = 0.25
+    g.complete_phrase(2.5)
+    g.paused_at = 2.5
+    assert "ENTER · STAR POWER" not in _rows(g)[4]
+
+
+def test_the_compact_layout_shows_the_cue_too(perf):
+    g = make_game([Note(30.0, 1)])
+    g.stats.star_meter = 0.25
+    g.complete_phrase(1.0)
+    row = _rows(g, 40, 16)[4]
+    assert "ENTER · STAR POWER" in row[1:39]  # inside the highway
