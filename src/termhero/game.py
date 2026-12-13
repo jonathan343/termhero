@@ -277,9 +277,10 @@ class Game:
         try:
             while True:
                 entry = self.song_select()
-                song = self.open_song(entry)
+                song = self.open_song(entry)  # the preview plays on through the track picker
                 if song is None:
                     continue
+                self.close_preview()
                 while True:
                     result = self.play(song)
                     if result == "error":
@@ -298,6 +299,7 @@ class Game:
         except Quit:
             return
         finally:
+            self.close_preview()
             self.persist()
 
     def persist(self) -> None:
@@ -452,10 +454,7 @@ class Game:
             self.tick_preview()
             self.draw_song_select(c)
 
-        try:
-            return self.menu(draw, self.song_select_key)
-        finally:
-            self.close_preview()
+        return self.menu(draw, self.song_select_key)
 
     # -- song previews ----------------------------------------------------------
 
@@ -860,7 +859,11 @@ class Game:
                 self._center(c, bottom - 3, self.setting_notice, LILAC)
             hints(c, bottom - (2 if roomy else 1), [("Enter", "play"), ("Esc", "back")])
 
-        result = self.menu(draw, on_key)
+        def draw_with_preview(c: Canvas) -> None:
+            self.tick_preview()  # the song's preview carries on, or starts if it was still loading
+            draw(c)
+
+        result = self.menu(draw_with_preview, on_key)
         return None if result == "back" else result
 
     def results_key(self, key: str) -> str | None:
