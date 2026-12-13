@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.7.0
+
+### Features
+* Preview songs on the song list: resting on a song plays 20 seconds of it from its preview_start_time (or 30% in), looping until you move on. Press m to turn previews off or on.
+* Pause automatically when you switch to another window mid-song, on macOS and Linux in terminals that report focus (Ghostty, kitty, iTerm2, WezTerm, GNOME Terminal).
+
+### Enhancements
+* The song preview plays on in the track picker until the song starts.
+* Song previews go quiet while termhero's window is in the background, or after 90 seconds without a key.
+* Song previews start at a notes.chart's PreviewStart when song.ini doesn't give a preview start.
+
 ## v0.6.0
 
 ### Features

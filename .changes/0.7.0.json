@@ -1,0 +1,30 @@
+{
+  "schema-version": "0.2",
+  "changes": [
+    {
+      "type": "feature",
+      "category": "songs",
+      "description": "Preview songs on the song list: resting on a song plays 20 seconds of it from its preview_start_time (or 30% in), looping until you move on. Press m to turn previews off or on."
+    },
+    {
+      "type": "feature",
+      "category": "gameplay",
+      "description": "Pause automatically when you switch to another window mid-song, on macOS and Linux in terminals that report focus (Ghostty, kitty, iTerm2, WezTerm, GNOME Terminal)."
+    },
+    {
+      "type": "enhancement",
+      "category": "songs",
+      "description": "The song preview plays on in the track picker until the song starts."
+    },
+    {
+      "type": "enhancement",
+      "category": "songs",
+      "description": "Song previews go quiet while termhero's window is in the background, or after 90 seconds without a key."
+    },
+    {
+      "type": "enhancement",
+      "category": "songs",
+      "description": "Song previews start at a notes.chart's PreviewStart when song.ini doesn't give a preview start."
+    }
+  ]
+}
