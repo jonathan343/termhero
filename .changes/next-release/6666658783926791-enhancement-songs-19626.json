@@ -1,5 +1,0 @@
-{
-  "type": "enhancement",
-  "category": "songs",
-  "description": "Song previews start at a notes.chart's PreviewStart when song.ini doesn't give a preview start."
-}
