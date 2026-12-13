@@ -90,10 +90,10 @@ Hit a note within 35 ms of the beat for a PERFECT, 70 ms for a GREAT and
 
 Rest on a song in the song list and a bit of it plays: 20 seconds from the
 song's `preview_start_time` in `song.ini` (or `PreviewStart` in `notes.chart`),
-or from 30% of the way in, fading in
-and looping until you move on. It plays on while you pick a track, until the
-song starts. Press `m` to turn previews off (or back on). Previews go quiet
-while termhero's window is in the background, or after 90 seconds without a key.
+or from 30% of the way in, fading in and looping until you move on. It plays on
+while you pick a track, until the song starts. Press `m` to turn previews off
+(or back on). Previews go quiet while termhero's window is in the background,
+or after 90 seconds without a key.
 
 ### Pausing
 
