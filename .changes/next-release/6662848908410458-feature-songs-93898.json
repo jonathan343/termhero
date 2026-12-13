@@ -1,0 +1,5 @@
+{
+  "type": "feature",
+  "category": "songs",
+  "description": "Preview songs on the song list: resting on a song plays 20 seconds of it from its preview_start_time (or 30% in), looping until you move on. Press m to turn previews off or on."
+}

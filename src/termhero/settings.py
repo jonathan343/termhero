@@ -1,4 +1,4 @@
-"""Settings saved between runs: audio offset, note speed and the last track picked."""
+"""Settings saved between runs: audio offset, note speed, the last track picked and song previews."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ class Settings:
     speed: float = 1.6  # seconds a gem is on screen
     instrument: str = "guitar"
     difficulty: str = "expert"
+    previews: bool = True  # play a bit of the highlighted song on the song list
 
     def normalized(self) -> Settings:
         """A copy with every value valid. All entry points (file, CLI, game) go through this,
@@ -59,6 +60,8 @@ class Settings:
                 except OverflowError:  # an integer too large for a float
                     pass
             elif f.type == "str" and isinstance(value, str):
+                setattr(s, f.name, value)
+            elif f.type == "bool" and isinstance(value, bool):
                 setattr(s, f.name, value)
         return s.normalized()
 

@@ -9,6 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+
 from .bests import chart_id
 from .chart import INSTRUMENTS, MAX_OFFSET, Note, ParsedChart, Song
 from .formats import decode_text, strip_tags
@@ -16,7 +18,7 @@ from .formats.chartfile import parse_chart
 from .formats.ini import ini_float, parse_ini
 from .formats.midifile import parse_midi
 from .formats.sng import SngPackage
-from .mixdown import Stem, mix, open_stem
+from .mixdown import Stem, mix, open_stem, preview_window
 
 AUDIO_EXTS = (".opus", ".ogg", ".mp3", ".wav", ".flac")
 MAX_TEXT_FILE = 1 << 20  # song.ini
@@ -138,6 +140,7 @@ class SongEntry:
     charter: str = ""
     length_ms: int = 0
     builtin: bool = False  # shipped with termhero
+    preview_ms: int = 0  # where the song list's preview starts; 0: unset
 
     @property
     def search_text(self) -> str:
@@ -165,6 +168,7 @@ def _entry_from_meta(path: Path, kind: str, meta: dict[str, str]) -> SongEntry:
         artist=_field(meta, "artist"),
         charter=_field(meta, "charter", "frets"),
         length_ms=int(ini_float(meta, "song_length")),
+        preview_ms=max(0, int(ini_float(meta, "preview_start_time"))),
     )
 
 
@@ -281,6 +285,21 @@ def find_stems(source: Source, chart_meta: dict[str, str]) -> dict[str, str]:
             if fname and fname in source.files:
                 stems[stem] = fname
     return stems
+
+
+PREVIEW_SECONDS = 20.0
+
+
+def preview_audio(entry: SongEntry) -> np.ndarray:
+    """A short mix of the song for the song list, from its preview start (see preview_window)."""
+    source = entry.source()
+    stems = find_stems(source, {})
+    if stems:
+        reads = [lambda f=fname: source.read(f) for fname in stems.values()]
+    else:  # streams named only inside the chart: prepare() finds those
+        reads = [s.read for s in prepare(entry).stems]
+    start = entry.preview_ms / 1000 if entry.preview_ms else None
+    return preview_window(reads, start, PREVIEW_SECONDS)
 
 
 def load(

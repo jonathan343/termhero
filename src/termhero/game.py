@@ -8,13 +8,15 @@ import time
 from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .audio import NoAudioDevice, Player
+from .audio import NoAudioDevice, Player, PreviewPlayer
 from .bests import Best, Bests, Outcome
 from .chart import DIFFICULTIES, HIT, INSTRUMENTS, MISSED, OPEN_LANE, PENDING, Note, Song, generate_star_phrases
-from .library import PreparedSong, SongEntry, load, prepare, scan, songs_home
+from .library import PREVIEW_SECONDS, PreparedSong, SongEntry, load, prepare, preview_audio, scan, songs_home
+from .mixdown import PREVIEW_RATE, resample
 from .render import LEFT, LOWER, Canvas, Color, Presenter, printable
 from .settings import OFFSET_LIMIT_MS, Settings
 from .synth import SR as FANFARE_SR
@@ -259,6 +261,15 @@ class Game:
         self.bests = bests if bests is not None else Bests()
         self.outcome: Outcome | None = None  # how the last run compared with the player's best
         self.ended_early = False
+        # Song previews: a bit of the highlighted song plays once the highlight rests on it.
+        self.previews = self.settings.previews  # the player's choice (M), saved
+        self.preview_player: PreviewPlayer | None = None  # open only while the song list is
+        self.preview_failed = False  # no sound device: stay quiet for the rest of the session
+        self.preview_entry: SongEntry | None = None  # what the highlight is on
+        self.preview_moved = 0.0  # when the highlight last moved
+        self.preview_job: Future | None = None  # decoding the highlighted song's preview
+        self.preview_started = False  # the highlighted song's preview has been handed over
+        self.preview_pool: ThreadPoolExecutor | None = None
 
     # -- top level ------------------------------------------------------------
 
@@ -295,6 +306,7 @@ class Game:
             speed=self.lookahead,
             instrument=self.last_track[0],
             difficulty=self.last_track[1],
+            previews=self.previews,
         ).normalized()
         if current != self.saved_settings:
             try:
@@ -436,7 +448,81 @@ class Game:
         return [e for e in self.entries if q in e.search_text] if q else self.entries
 
     def song_select(self) -> SongEntry:
-        return self.menu(self.draw_song_select, self.song_select_key)
+        def draw(c: Canvas) -> None:
+            self.tick_preview()
+            self.draw_song_select(c)
+
+        try:
+            return self.menu(draw, self.song_select_key)
+        finally:
+            self.close_preview()
+
+    # -- song previews ----------------------------------------------------------
+
+    PREVIEW_DELAY = 0.35  # seconds the highlight rests on a song before its preview loads
+
+    def highlighted(self) -> SongEntry | None:
+        items = self.filtered
+        if self.adding or not items:
+            return None
+        return items[min(self.sel, len(items) - 1)]
+
+    def tick_preview(self) -> None:
+        """Called every frame on the song list: follow the highlight, start and switch previews."""
+        entry = self.highlighted() if self.previews and not self.null_audio and not self.preview_failed else None
+        now = time.perf_counter()
+        if entry is not self.preview_entry:
+            self.preview_entry, self.preview_moved = entry, now
+            self.preview_job, self.preview_started = None, False  # a stale result is dropped
+            if self.preview_player is not None:
+                self.preview_player.stop()
+        if entry is None or self.preview_started:
+            return
+        if self.preview_job is None:
+            if now - self.preview_moved >= self.PREVIEW_DELAY:
+                if self.preview_pool is None:
+                    self.preview_pool = ThreadPoolExecutor(1, thread_name_prefix="preview")
+                self.preview_job = self.preview_pool.submit(self.preview_window, entry)
+            return
+        if not self.preview_job.done():
+            return
+        self.preview_started = True
+        try:
+            window = self.preview_job.result()
+        except Exception:
+            return  # a song that won't decode just has no preview; opening it reports why
+        try:
+            if self.preview_player is None:
+                self.preview_player = PreviewPlayer(PREVIEW_RATE)
+            self.preview_player.play(window)
+        except Exception:  # no sound device: the song list stays quiet, as the game would
+            self.preview_failed = True
+            self.close_preview()
+
+    def preview_window(self, entry: SongEntry):
+        if entry.kind != "demo":
+            return preview_audio(entry)
+        song = self.demo()
+        start = int(len(song.backing) * 0.3)
+        part = song.backing[start : start + int(PREVIEW_SECONDS * song.sample_rate)].copy()
+        if song.lead is not None:
+            part += song.lead[start : start + len(part)]
+        return resample(part, song.sample_rate, PREVIEW_RATE) * 0.9 / max(0.9, float(abs(part).max(initial=0)))
+
+    def close_preview(self) -> None:
+        self.preview_entry, self.preview_job, self.preview_started = None, None, False
+        if self.preview_player is not None:
+            try:
+                self.preview_player.close()
+            except Exception:
+                pass
+            self.preview_player = None
+
+    def toggle_previews(self) -> None:
+        self.previews = not self.previews
+        if not self.previews:
+            self.close_preview()
+        self.show_setting("Song previews on" if self.previews else "Song previews off")
 
     def song_select_key(self, key: str) -> SongEntry | None:
         if self.adding:
@@ -471,6 +557,8 @@ class Game:
             self.searching = True
         elif key in ("a", "A"):
             self.adding, self.add_text = True, ""
+        elif key in ("m", "M"):
+            self.toggle_previews()
         elif key in ("q", "escape"):
             if self.query:
                 self.query, self.sel = "", 0
@@ -643,6 +731,8 @@ class Game:
             keys = [("Enter", "play"), ("Esc", "clear")]
         else:
             keys = [("Enter", "play"), ("/", "search"), ("A", "add"), ("Q", "quit")]
+            if w >= 64:
+                keys.insert(3, ("M", "unmute" if not self.previews else "mute"))
         hints(c, c.h - inset - (1 if dense or w < 71 else 2), keys)
 
     def highlighted_best(self, items: list[SongEntry], width: int) -> str:
