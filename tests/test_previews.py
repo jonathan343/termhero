@@ -15,9 +15,11 @@ from test_game import make_game
 
 import termhero.audio as audio_module
 import termhero.game as game_module
+import termhero.library as library_module
 from termhero.audio import PreviewPlayer
 from termhero.chart import Note
-from termhero.library import SongEntry, preview_audio, scan
+from termhero.formats.chartfile import song_section
+from termhero.library import SongEntry, chart_preview_start, preview_audio, scan
 from termhero.mixdown import PREVIEW_RATE, preview_window
 from termhero.render import Canvas
 from termhero.settings import Settings
@@ -361,3 +363,34 @@ def test_the_demo_previews_from_its_generated_audio():
     g.demo = lambda: demo
     w = g.preview_window(SongEntry(None, "demo", "Pentatonic Panic"))
     assert w.shape[0] == pytest.approx(20 * PREVIEW_RATE, abs=2) and w[1000, 0] == pytest.approx(0.3, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("ini", "chart", "start"),
+    [
+        ("", "  PreviewStart = 12.5\n", 12.5),  # only the chart says
+        ("preview_start_time = 30000\n", "  PreviewStart = 12.5\n", 30.0),  # song.ini wins
+        ("", "", None),  # neither: 30% in
+        ("", "  PreviewStart = 0\n", None),  # Moonscraper writes 0 for unset
+        ("", "  PreviewStart = soon\n", None),
+    ],
+)
+def test_a_chart_preview_start_is_used_when_song_ini_has_none(tmp_path, monkeypatch, ini, chart, start):
+    d = helpers.write_folder(tmp_path / "S", helpers.song(), stems="wav", ini_extra=ini)
+    text = (d / "notes.chart").read_text()
+    (d / "notes.chart").write_text(text.replace("  Resolution", chart + "  Resolution", 1))
+    (entry,), _ = scan([tmp_path])
+    asked = []
+    monkeypatch.setattr(library_module, "preview_window", lambda reads, s, seconds: asked.append(s))
+    preview_audio(entry)
+    assert asked == [start]
+
+
+def test_midi_songs_have_no_chart_preview_start(tmp_path):
+    d = helpers.write_folder(tmp_path / "S", helpers.song(), chart="mid", stems="wav")
+    assert chart_preview_start(SongEntry(d, "folder", "S").source()) is None
+
+
+def test_reading_the_song_section_skips_the_notes():
+    meta = song_section('[Song]\n{\n  Name = "A"\n  PreviewStart = 4\n}\n[ExpertSingle]\n{\n  0 = N 0 0\n}\n')
+    assert meta == {"name": "A", "previewstart": "4"}
