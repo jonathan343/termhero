@@ -111,9 +111,10 @@ that report focus, including Ghostty, kitty, iTerm2, WezTerm and GNOME Terminal.
 
 Notes with a cyan face belong to a star power phrase. Hit every note in a
 phrase to fill a quarter of the star power meter. Once the meter is half full,
-press `Enter`: the highway lights up and your multiplier doubles, up to ×8,
-until the meter runs out. A full meter lasts 32 beats, or 8 bars of 4/4, and
-each phrase you complete while it's on keeps it going for 8 beats more.
+the highway shows `ENTER · STAR POWER` for a moment. Press `Enter` (not Space,
+which plays open notes): the highway lights up and your multiplier doubles, up
+to ×8, until the meter runs out. A full meter lasts 32 beats, or 8 bars of 4/4,
+and each phrase you complete while it's on keeps it going for 8 beats more.
 Charts that don't mark star power get a phrase of one bar about every 16
 seconds.
 

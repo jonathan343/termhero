@@ -926,6 +926,7 @@ class Game:
         self.quarters = self.song.quarters or [t for t, _ in self.song.beat_lines]
         self.star_end_beat = 0.0  # while active, the (fractional) quarter where star power runs out
         self.star_flash = -1.0  # perf_counter of the last phrase completion or activation
+        self.star_cue = -1.0  # perf_counter a phrase last left star power ready: says which key
         self.details = False
         self.notice_until = 0.0
         self.first_pending = 0
@@ -1256,6 +1257,8 @@ class Game:
             self.star_end_beat = min(self.star_end_beat + STAR_PHRASE * STAR_BEATS, self.beat_at(t) + STAR_BEATS)
         else:
             s.star_meter = min(1.0, s.star_meter + STAR_PHRASE)
+            if self.can_activate() and not self.autoplay:
+                self.star_cue = self.star_flash
 
     def activate_star(self, t: float) -> None:
         s = self.stats
@@ -1266,6 +1269,7 @@ class Game:
         self.star_end_beat = self.beat_at(t) + s.star_meter * STAR_BEATS
         s.star_meter = 0.0
         self.star_flash = time.perf_counter()
+        self.star_cue = -1.0
 
     def end_star(self) -> None:
         self.stats.star_active = False
@@ -1450,6 +1454,8 @@ class Game:
 
         if not self.player or not self.player.started:
             c.text(hx + highway_w // 2 - 8, top + 3, " Starting audio… ", INK, ACCENT, bold=True)
+        elif self.paused_at is None:
+            self.draw_star_cue(c, hx, highway_w, top + 3, perf)
 
         # On narrow screens diagnostics take only the margins, never the lanes.
         if not show_hud and self.details:
@@ -1574,6 +1580,20 @@ class Game:
             value = self.stats.ghosts if label == "GHOST" else self.stats.counts[label]
             c.text(start, y, label.center(size), color, PANEL, bold=True)
             c.text(start, y + 1, str(value).center(size), TEXT, PANEL)
+
+    STAR_CUE = 2.0  # seconds the cue stays over the highway
+
+    def draw_star_cue(self, c: Canvas, hx: int, width: int, y: int, perf: float) -> None:
+        """Where the player is looking, which key spends a charged meter: flashing in, then steady."""
+        age = perf - self.star_cue
+        if not 0 <= age < self.STAR_CUE or not self.can_activate():
+            return
+        label = " ENTER · STAR POWER "  # the highway is always wider (36+)
+        x = hx + (width - len(label)) // 2
+        if age < 0.4 and int(age / 0.1) % 2:
+            c.text(x, y, label, STAR, INK, bold=True)
+        else:
+            c.text(x, y, label, INK, STAR, bold=True)
 
     def draw_star_row(self, c: Canvas, x: int, y: int, now: float, perf: float) -> None:
         s = self.stats
