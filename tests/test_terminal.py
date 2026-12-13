@@ -367,3 +367,11 @@ def test_bracketed_paste_is_turned_on_and_off(pty):
         assert "\x1b[?2004h" in written and "\x1b[?2004l" not in "".join(written)
     out = "".join(written)
     assert out.index("\x1b[?2004l") < out.index("\x1b[?1049l")  # undone before leaving the screen
+
+
+def test_focus_reporting_is_turned_on_and_off(pty):
+    fd, written = pty
+    with term.Terminal(fd=fd):
+        assert "\x1b[?1004h" in written and "\x1b[?1004l" not in "".join(written)
+    out = "".join(written)
+    assert out.index("\x1b[?1004l") < out.index("\x1b[?1049l")  # undone before leaving the screen
