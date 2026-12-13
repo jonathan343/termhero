@@ -16,6 +16,7 @@ from test_game import make_game
 import termhero.audio as audio_module
 import termhero.game as game_module
 from termhero.audio import PreviewPlayer
+from termhero.chart import Note
 from termhero.library import SongEntry, preview_audio, scan
 from termhero.mixdown import PREVIEW_RATE, preview_window
 from termhero.render import Canvas
@@ -294,18 +295,46 @@ def test_a_song_that_wont_decode_has_no_preview(song_list):
     assert g.message is None
 
 
-def test_leaving_the_song_list_closes_the_preview(song_list):
+def test_the_preview_plays_on_through_the_track_picker_and_stops_when_the_song_starts(song_list):
     g, now = song_list
     g.tick_preview()
     settle(g, now, 0.4)
+    (p,) = FakePreviewPlayer.made
+    seen = {}
+
+    def open_song(entry):
+        seen["open"] = not p.closed  # still playing while the track is picked and loaded
+        return g.song
+
+    def play(song):
+        seen["play"] = p.closed and g.preview_player is None
+        raise game_module.Quit
+
+    g.menu = lambda draw, on_key: g.entries[0]
+    g.open_song, g.play, g.persist = open_song, play, lambda: None
+    g.run()
+    assert seen == {"open": True, "play": True}
+
+
+def test_track_picker_frames_keep_previews_going(song_list):
+    g, _ = song_list
+    ticks = []
+    g.tick_preview = lambda: ticks.append(1)  # starts a preview that was still loading at Enter
+    notes = {("guitar", "expert"): [Note(1.0, 0)]}
+    prepared = SimpleNamespace(
+        entry=g.entries[0],
+        chart_id="",
+        tracks={k: len(v) for k, v in notes.items()},
+        chart=SimpleNamespace(tracks=notes),
+        length=lambda instrument, difficulty: 100.0,
+    )
 
     def menu(draw, on_key):
         draw(Canvas(80, 24))
-        return g.entries[0]
 
     g.menu = menu
-    assert g.song_select() is g.entries[0]
-    assert FakePreviewPlayer.made[0].closed and g.preview_player is None
+    g.track_select(prepared)
+    assert ticks
 
 
 def test_the_hint_says_mute_or_unmute(song_list):
