@@ -14,7 +14,7 @@ import numpy as np
 from .bests import chart_id
 from .chart import INSTRUMENTS, MAX_OFFSET, Note, ParsedChart, Song
 from .formats import decode_text, strip_tags
-from .formats.chartfile import parse_chart
+from .formats.chartfile import parse_chart, song_section
 from .formats.ini import ini_float, parse_ini
 from .formats.midifile import parse_midi
 from .formats.sng import SngPackage
@@ -298,8 +298,20 @@ def preview_audio(entry: SongEntry) -> np.ndarray:
         reads = [lambda f=fname: source.read(f) for fname in stems.values()]
     else:  # streams named only inside the chart: prepare() finds those
         reads = [s.read for s in prepare(entry).stems]
-    start = entry.preview_ms / 1000 if entry.preview_ms else None
+    start = entry.preview_ms / 1000 if entry.preview_ms else chart_preview_start(source)
     return preview_window(reads, start, PREVIEW_SECONDS)
+
+
+def chart_preview_start(source: Source) -> float | None:
+    """A .chart's PreviewStart (seconds), for songs whose song.ini doesn't give one."""
+    name = find_chart_file(source.files)
+    if name is None or not name.endswith(".chart"):
+        return None
+    try:
+        start = float(song_section(source.read(name, MAX_CHART_FILE)).get("previewstart", "nan"))
+    except ValueError:
+        return None
+    return start if math.isfinite(start) and start > 0 else None
 
 
 def load(

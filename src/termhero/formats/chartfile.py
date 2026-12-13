@@ -48,15 +48,25 @@ def _sections(text: str) -> dict[str, list[str]]:
     return sections
 
 
-def parse_chart(data: bytes | str) -> ParsedChart:
-    text = decode_text(data) if isinstance(data, bytes) else data
-    sections = _sections(text)
-
+def _song_meta(sections: dict[str, list[str]]) -> dict[str, str]:
     meta: dict[str, str] = {}
     for line in sections.get("Song", []):
         key, sep, value = line.partition("=")
         if sep:
             meta[key.strip().lower()] = value.strip().strip('"')
+    return meta
+
+
+def song_section(data: bytes | str) -> dict[str, str]:
+    """The [Song] section's values, with lowercase keys, without parsing any notes."""
+    return _song_meta(_sections(decode_text(data) if isinstance(data, bytes) else data))
+
+
+def parse_chart(data: bytes | str) -> ParsedChart:
+    text = decode_text(data) if isinstance(data, bytes) else data
+    sections = _sections(text)
+
+    meta = _song_meta(sections)
     try:
         resolution = int(float(meta.get("resolution", 192)))
     except ValueError:
