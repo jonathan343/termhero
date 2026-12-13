@@ -121,7 +121,8 @@ seconds.
 
 termhero remembers your best on every song, instrument and difficulty. A run
 is a new best when it scores higher than any before it, and the results screen
-celebrates it, with how much you gained. Your best accuracy and longest streak are
+celebrates it, with how much you gained. The first time you finish a song is
+celebrated too. Your best accuracy and longest streak are
 kept too, even when they come from different runs, and a flawless run (every note
 hit without breaking your streak) earns a badge that stays. The song list shows
 each song's best accuracy, or ✓ for a flawless run, for the instrument and

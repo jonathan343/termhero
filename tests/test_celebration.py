@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 from test_bests import finished_game, screen
@@ -108,18 +110,32 @@ def test_fireworks_only_fill_empty_cells(clock, players, size):
     assert sparks > 20
 
 
-def test_only_a_beaten_best_or_first_full_combo_is_celebrated(clock, players):
+def test_new_bests_first_runs_and_first_full_combos_are_celebrated(clock, players):
     g = finished_game(misses=3)
-    g.record_run("done")  # a first clear: NEW BEST, but nothing to beat yet
-    assert not g.celebrating
+    g.record_run("done")  # a first clear: the screen says NEW BEST, so it celebrates
+    assert g.celebrating
     g.open_results()
-    assert not players.made
+    assert len(players.made) == 1
     g.record_run("done")  # the same again: no new best
     assert not g.celebrating
     g = finished_game()
     g.record_run("done")  # a first full combo
     assert g.celebrating
     assert beat_a_best().celebrating
+    g = finished_game(misses=3)
+    g.stats.micro_score = 0
+    g.record_run("done")  # a first run that scored nothing: nothing to celebrate
+    assert not g.celebrating
+
+
+def test_a_first_run_stamps_new_best_as_the_count_lands(clock, players):
+    g = finished_game(misses=3)
+    g.record_run("done")
+    g.open_results()
+    assert g.stamp_at("NEW BEST") == g.COUNT_UP
+    g.results_at = None  # the still screen, without sparks
+    text = "\n".join(draw(g)[1])
+    assert "NEW BEST" in text and not re.search(r"\+\d", text)  # no gain over nothing
 
 
 def test_the_fanfare_lands_with_the_count_and_stops_with_the_results(clock, players):

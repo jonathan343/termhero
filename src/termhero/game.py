@@ -1681,8 +1681,9 @@ class Game:
 
     # -- celebration ---------------------------------------------------------------
     # A saved run's score counts up. NEW BEST stamps in the moment the count passes the old
-    # best, and FLAWLESS when it lands. Beating a best, or a first flawless run, also gets
-    # fireworks, a dancing spectrum and a fanfare. Nothing waits on it: keys work throughout.
+    # best (as it lands on a first run), and FLAWLESS when it lands. A new best, the first run
+    # of a song included, or a first flawless run also gets fireworks, a dancing spectrum and a
+    # fanfare. Nothing waits on it: keys work throughout.
 
     COUNT_UP = 1.2  # seconds for the score to count up
     FLASH = 0.5  # seconds a badge flashes after it stamps in
@@ -1696,7 +1697,10 @@ class Game:
     @property
     def celebrating(self) -> bool:
         o = self.outcome
-        return bool(o and ((o.new_score and o.previous) or o.first_full_combo))
+        if o is None:
+            return False
+        # A first run is a new best too (the screen says so), as long as it scored at all.
+        return bool(o.new_score or (o.first_play and o.run.score > 0) or o.first_full_combo)
 
     def open_results(self) -> None:
         self.results_at = time.perf_counter()
