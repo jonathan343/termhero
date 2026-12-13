@@ -137,7 +137,8 @@ def test_add_hint_and_empty_library_tip_fit_every_width(game):
     game.entries = game.entries[:1]
     for width, height, footer in [(80, 24, -2), (40, 16, -1)]:
         rows = screen(game, width, height)
-        assert rows[footer].split() == ["Enter", "play", "/", "search", "A", "add", "Q", "quit"]
+        mute = ["M", "mute"] if width >= 64 else []  # song previews, where there's room
+        assert rows[footer].split() == ["Enter", "play", "/", "search", "A", "add", *mute, "Q", "quit"]
         assert rows[-4].strip() == "Drop a .sng, .zip or song folder here"
     game.adding, game.add_text = True, "/a/very/long/path/" * 10
     assert any(r.rstrip().endswith("ADD SONGS") and "path/▏" in r for r in screen(game, 40, 16))
@@ -147,7 +148,7 @@ def test_song_list_settings_are_temporary_and_leave_errors_visible(game, monkeyp
     now = 10.0
     monkeypatch.setattr("termhero.game.time.perf_counter", lambda: now)
     rows = screen(game)
-    assert rows[-2].strip() == "Enter play    / search    A add    Q quit"
+    assert rows[-2].strip() == "Enter play    / search    A add    M mute    Q quit"
     assert all("input" not in row and "Offset" not in row and "Speed" not in row for row in rows)
     game.song_select_key("=")
     assert screen(game)[-4].strip() == "Offset +5 ms"

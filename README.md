@@ -78,12 +78,19 @@ notes as they cross the line at the bottom of the highway.
 | `i` during a song | show or hide timing, input and audio details |
 | `/` | search the song list |
 | `a` on the song list | add songs (or drop a file onto the terminal) |
+| `m` on the song list | turn song previews off or on |
 | `Esc`, `p` or `q` during a song | pause |
 | `q` | go back, or quit (and end the song from the pause menu) |
 
 Hit a note within 35 ms of the beat for a PERFECT, 70 ms for a GREAT and
 100 ms for an OK. Every ten notes in a row raise your score multiplier, up to
 ×4. Holding a sustain to its end scores extra, and a miss resets your streak.
+
+### Song previews
+
+Rest on a song in the song list and a bit of it plays: 20 seconds from the
+song's `preview_start_time` in `song.ini`, or from 30% of the way in, fading in
+and looping until you move on. Press `m` to turn previews off (or back on).
 
 ### Pausing
 
@@ -180,9 +187,10 @@ Only add songs you have the right to use.
 
 ## Settings
 
-termhero saves your audio offset, note speed and last instrument and difficulty
-to `~/.termhero/settings.json` (or `$TERMHERO_HOME/settings.json`), and your
-personal bests to `bests.json` next to it.
+termhero saves your audio offset, note speed, last instrument and difficulty,
+and whether song previews are on to `~/.termhero/settings.json` (or
+`$TERMHERO_HOME/settings.json`), and your personal bests to `bests.json` next to
+it.
 
 | Option | Description |
 | --- | --- |

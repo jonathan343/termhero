@@ -172,3 +172,55 @@ def mix(
         if lead is not None:
             lead *= 0.98 / peak
     return backing, lead, rate
+
+
+PREVIEW_RATE = 48_000  # previews all play at one rate, so one device serves every song
+
+
+def resample(block: np.ndarray, src: int, dst: int) -> np.ndarray:
+    """A whole (frames, 2) block at another rate."""
+    if src == dst:
+        return block
+    out = np.zeros((-(-len(block) * dst // src), 2), np.float32)
+    r = _Resampler(src, dst)
+    r.feed(block, out)
+    r.finish(out)
+    return out
+
+
+def preview_window(
+    reads: list[Callable[[], bytes]], start: float | None, seconds: float, rate: int = PREVIEW_RATE
+) -> np.ndarray:
+    """`seconds` of every stem mixed from `start` (None: 30% of the way in), as (frames, 2) at `rate`.
+
+    Seeks straight to the window, so it decodes only what it plays: tens of milliseconds.
+    """
+    files = []
+    try:
+        for read in reads:
+            f = sf.SoundFile(io.BytesIO(_repaired(read())))
+            files.append(f)
+            if not (MIN_RATE <= f.samplerate <= MAX_RATE and 1 <= f.channels <= MAX_CHANNELS):
+                raise ValueError(f"unsupported audio ({f.samplerate} Hz, {f.channels} channels)")
+        if not files:
+            raise ValueError("no audio files found")
+        length = max(f.frames / f.samplerate for f in files)
+        start = length * 0.3 if start is None else start
+        start = max(0.0, min(start, length - seconds))
+        out = np.zeros((int(seconds * rate), 2), np.float32)
+        for f in files:
+            f.seek(min(f.frames, int(start * f.samplerate)))
+            block = f.read(int(seconds * f.samplerate), dtype="float32", always_2d=True)
+            if block.shape[1] == 1:
+                block = np.repeat(block, 2, axis=1)
+            elif block.shape[1] > 2:
+                block = np.ascontiguousarray(block[:, :2])
+            block = resample(block, f.samplerate, rate)[: len(out)]
+            out[: len(block)] += block
+    finally:
+        for f in files:
+            f.close()
+    peak = float(np.abs(out).max(initial=0.0))
+    if peak > 0.9:
+        out *= 0.9 / peak
+    return out

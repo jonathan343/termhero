@@ -197,3 +197,79 @@ class Player:
     @property
     def period_ms(self) -> float:
         return self.clock.period * 1000
+
+
+class PreviewPlayer:
+    """Plays the song list's preview: one song at a time, looping, fading between songs.
+
+    The main thread hands over a whole buffer with play() and asks for quiet with stop();
+    the audio thread fades the current preview out before starting the next one.
+    """
+
+    VOLUME = 0.6  # under the songs themselves
+    FADE_IN, FADE_OUT, GAP = 0.6, 2.0, 1.0  # seconds: the loop's own fades, then silence
+    SWITCH = 0.15  # seconds to fade out when the highlight moves on
+
+    def __init__(self, sample_rate: int, null_backend: bool = False) -> None:
+        self.sr = sample_rate
+        self.loop: np.ndarray | None = None  # what's playing, with its fades and gap
+        self.pos = 0
+        self.gain = 0.0
+        self.pending: np.ndarray | None = None  # next preview, once the current one fades out
+        self.switching = False  # pending (even None: silence) waits for the fade
+        backends = [miniaudio.Backend.NULL] if null_backend else None
+        try:
+            self.device = miniaudio.PlaybackDevice(
+                output_format=miniaudio.SampleFormat.FLOAT32,
+                nchannels=2,
+                sample_rate=sample_rate,
+                buffersize_msec=20,
+                backends=backends,
+                app_name="termhero",
+            )
+            gen = self._generator()
+            next(gen)
+            self.device.start(gen)
+        except miniaudio.MiniaudioError as e:
+            raise NoAudioDevice(str(e)) from e
+
+    def looped(self, window: np.ndarray) -> np.ndarray:
+        """The window with a fade in, a long fade out and a gap of silence, ready to repeat."""
+        n = len(window)
+        env = np.ones(n, np.float32)
+        a, r = min(n, int(self.FADE_IN * self.sr)), min(n, int(self.FADE_OUT * self.sr))
+        env[:a] = np.linspace(0, 1, a, endpoint=False)
+        env[n - r :] *= np.linspace(1, 0, r)
+        gap = np.zeros((int(self.GAP * self.sr), 2), np.float32)
+        return np.concatenate([window * env[:, None] * self.VOLUME, gap])
+
+    def play(self, window: np.ndarray) -> None:
+        self.pending, self.switching = self.looped(window), True
+
+    def stop(self) -> None:
+        self.pending, self.switching = None, True
+
+    def _generator(self):
+        frames = yield b""
+        while True:
+            out = np.zeros((frames, 2), np.float32)
+            if self.switching and (self.loop is None or self.gain <= 0.0):
+                self.loop, self.pos, self.gain = self.pending, 0, 1.0
+                self.pending, self.switching = None, False
+            loop = self.loop
+            if loop is not None:
+                idx = (self.pos + np.arange(frames)) % len(loop)
+                out[:] = loop[idx]
+                self.pos = (self.pos + frames) % len(loop)
+                if self.switching:  # fade this block out toward the next preview
+                    step = frames / (self.SWITCH * self.sr)
+                    ramp = np.linspace(self.gain, max(0.0, self.gain - step), frames, dtype=np.float32)
+                    out *= ramp[:, None]
+                    self.gain = max(0.0, self.gain - step)
+            frames = yield out.tobytes()
+
+    def close(self) -> None:
+        try:
+            self.device.stop()
+        finally:
+            self.device.close()
