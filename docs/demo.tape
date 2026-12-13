@@ -3,8 +3,8 @@
 #   vhs docs/demo.tape
 #
 # Run it from the repository root with VHS (https://github.com/charmbracelet/vhs)
-# installed. The song plays through your speakers while it records. 80x24 is the
-# default terminal size, and the size the HUD is laid out for.
+# installed. It plays silently (--null-audio). 80x24 is the default terminal
+# size, and the size the HUD is laid out for.
 
 Output docs/demo.gif
 
@@ -21,7 +21,7 @@ Set Framerate 30
 
 # Start with fresh settings so the song list and HUD look the same for everyone.
 Hide
-Type "clear && TERMHERO_HOME=$(mktemp -d) uv run -q termhero --autoplay"
+Type "clear && TERMHERO_HOME=$(mktemp -d) uv run -q termhero --autoplay --null-audio"
 Enter
 Wait+Screen /War of Freedom/
 Show
