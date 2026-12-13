@@ -1,0 +1,20 @@
+{
+  "schema-version": "0.2",
+  "changes": [
+    {
+      "type": "feature",
+      "category": "gameplay",
+      "description": "Add personal bests: termhero remembers your best score, accuracy and streak on every song and difficulty, celebrates a new best and a flawless run on the results screen, and shows your bests in the song list and track picker."
+    },
+    {
+      "type": "enhancement",
+      "category": "songs",
+      "description": "Show the length of the built-in songs and the demo in the song list, next to their tag."
+    },
+    {
+      "type": "feature",
+      "category": "gameplay",
+      "description": "Pause a song with Esc (or p or q): resume after a three-beat count-in, restart, or end the song from the pause menu."
+    }
+  ]
+}
