@@ -270,6 +270,9 @@ class Game:
         self.preview_job: Future | None = None  # decoding the highlighted song's preview
         self.preview_started = False  # the highlighted song's preview has been handed over
         self.preview_pool: ThreadPoolExecutor | None = None
+        self.focused = True  # the terminal window has focus (as far as the terminal says)
+        self.last_input = time.perf_counter()  # a preview stops after a while with no keys
+        self.paused_away = False  # the song paused because the window lost focus
 
     # -- top level ------------------------------------------------------------
 
@@ -393,8 +396,12 @@ class Game:
         """Run a menu screen until on_key returns something other than None. frame: seconds between redraws."""
         while True:
             for ev in self.inp.read(frame()):
+                if ev.key in ("focus_in", "focus_out"):
+                    self.focused = ev.key == "focus_in"
+                    continue
                 if ev.kind == RELEASE:
                     continue
+                self.last_input = time.perf_counter()
                 if ev.key == "ctrl+c":
                     raise Quit
                 if ev.key == "paste":
@@ -459,6 +466,7 @@ class Game:
     # -- song previews ----------------------------------------------------------
 
     PREVIEW_DELAY = 0.35  # seconds the highlight rests on a song before its preview loads
+    PREVIEW_IDLE = 90.0  # seconds without a key before a preview stops, for terminals that can't say
 
     def highlighted(self) -> SongEntry | None:
         items = self.filtered
@@ -468,8 +476,12 @@ class Game:
 
     def tick_preview(self) -> None:
         """Called every frame on the song list: follow the highlight, start and switch previews."""
-        entry = self.highlighted() if self.previews and not self.null_audio and not self.preview_failed else None
         now = time.perf_counter()
+        # Quiet while the window is in the background, or long left alone.
+        here = self.focused and now - self.last_input < self.PREVIEW_IDLE
+        entry = (
+            self.highlighted() if here and self.previews and not self.null_audio and not self.preview_failed else None
+        )
         if entry is not self.preview_entry:
             self.preview_entry, self.preview_moved = entry, now
             self.preview_job, self.preview_started = None, False  # a stale result is dropped
@@ -925,6 +937,7 @@ class Game:
         self.clock_floor = -1e9  # song time never goes below this, for frames and key events
         self.paused_at: float | None = None  # song time the song stopped at, while paused
         self.resume_at: float | None = None  # perf time the count-in ends, once it has started
+        self.paused_away = False
 
     def play(self, song: Song) -> str:
         self.setup_song(song)
@@ -991,12 +1004,22 @@ class Game:
         key = ev.key.lower() if len(ev.key) == 1 else ev.key
         if ev.kind == PRESS and key == "ctrl+c":
             raise Quit
+        if key in ("focus_in", "focus_out"):
+            self.focused = key == "focus_in"
+            if key == "focus_out":  # switched to another window: stop, and wait there
+                if self.paused_at is None:
+                    self.pause()
+                    self.paused_away = self.paused_at is not None
+                else:
+                    self.resume_at = None  # a count-in nobody is watching
+            return None
         # Modifiers don't matter for frets: pressing Ctrl mid-hold must not lose the release.
         base = key.split("+")[-1] if "+" in key else key
         if self.paused_at is not None:
             return self.pause_key(ev, key, base)
         if ev.kind == PRESS and key in ("q", "escape", "p"):  # q sits just above A: pause, don't quit
             self.pause()
+            self.paused_away = False
             return None
         if base in LANE_KEYS:
             lane = LANE_KEYS.index(base)
@@ -1133,6 +1156,8 @@ class Game:
         progress = f"{mmss(max(0.0, self.paused_at or 0.0))} / {mmss(self.duration)}"
         section(c, x, y, w, "PAUSED", progress, TEXT)
         c.text(x, y + 1, clip(self.song.title, w), DIM)
+        if self.paused_away and not hold:
+            self._center(c, y + 3, "Paused while you were away", LILAC)
         if hold:
             self._center(c, y + 3, clip(f"Hold {' + '.join(hold)} when you resume to keep your sustain", w), STAR)
         if time.perf_counter() < self.notice_until:

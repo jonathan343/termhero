@@ -1,0 +1,5 @@
+{
+  "type": "feature",
+  "category": "gameplay",
+  "description": "Pause automatically when you switch to another window mid-song, on macOS and Linux in terminals that report focus (Ghostty, kitty, iTerm2, WezTerm, GNOME Terminal)."
+}

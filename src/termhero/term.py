@@ -131,6 +131,8 @@ class Input:
         return events
 
     def _csi(self, params: str, final: str, now: float) -> KeyEvent | None:
+        if not params and final in "IO":  # focus reporting (?1004): the window gained or lost focus
+            return KeyEvent("focus_in" if final == "I" else "focus_out", PRESS, now)
         if params.startswith("?"):
             if final == "u":
                 self.kitty_flags = int(params[1:] or 0)
@@ -208,6 +210,7 @@ class Terminal:
         self.kitty = False
         self._alt_active = False
         self._paste_active = False
+        self._focus_active = False
         self._saved = None
         self._old_handlers: dict[int, object] = {}
         self._defer = False  # the signal handler records instead of raising
@@ -257,6 +260,8 @@ class Terminal:
                     self.kitty = True
                 _write("\x1b[?2004h")  # bracketed paste
                 self._paste_active = True
+                _write("\x1b[?1004h")  # focus reporting: pause when the window loses focus
+                self._focus_active = True
             self._defer = False
             if self._deferred_signal is not None:  # no call in between: the handler can't run here
                 raise _exit_for(self._deferred_signal)
@@ -283,6 +288,9 @@ class Terminal:
         blocked = self._block_signals()
         try:
             try:
+                if self._focus_active:
+                    self._focus_active = False
+                    _write_quietly("\x1b[?1004l")
                 if self._paste_active:
                     self._paste_active = False
                     _write_quietly("\x1b[?2004l")

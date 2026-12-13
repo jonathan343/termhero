@@ -1,0 +1,5 @@
+{
+  "type": "enhancement",
+  "category": "songs",
+  "description": "Song previews go quiet while termhero's window is in the background, or after 90 seconds without a key."
+}

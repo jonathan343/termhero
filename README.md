@@ -91,7 +91,8 @@ Hit a note within 35 ms of the beat for a PERFECT, 70 ms for a GREAT and
 Rest on a song in the song list and a bit of it plays: 20 seconds from the
 song's `preview_start_time` in `song.ini`, or from 30% of the way in, fading in
 and looping until you move on. It plays on while you pick a track, until the
-song starts. Press `m` to turn previews off (or back on).
+song starts. Press `m` to turn previews off (or back on). Previews go quiet
+while termhero's window is in the background, or after 90 seconds without a key.
 
 ### Pausing
 
@@ -100,6 +101,10 @@ count-in of three beats, with the notes frozen in view so you can see what's
 coming. `r` restarts the song and `q` ends it. You can change the offset and
 note speed while paused. If you were holding a sustain, hold its fret again
 before the count-in ends to keep it.
+
+Switch to another window mid-song and termhero pauses for you, then waits on
+the pause menu until you're back. This works on macOS and Linux in terminals
+that report focus, including Ghostty, kitty, iTerm2, WezTerm and GNOME Terminal.
 
 ### Star power
 
