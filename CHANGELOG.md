@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.7.1
+
+### Enhancements
+* When star power is ready, the highway shows ENTER · STAR POWER for two seconds, so the key is shown where you're looking.
+
+### Bug fixes
+* The first time you finish a song, the results screen celebrates it: it said NEW BEST, but played no fireworks or fanfare.
+* Closing the terminal window during a song no longer leaves the song playing in the background.
+
 ## v0.7.0
 
 ### Features
