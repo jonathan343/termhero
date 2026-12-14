@@ -198,6 +198,7 @@ class Terminal:
     SIGTERM/SIGHUP, which are turned into SystemExit so cleanup still runs.
     During setup and restoration those signals are deferred until the step
     is complete, so the terminal is never left half set up or half restored.
+    After SIGHUP there is no terminal left to restore: see _hang_up.
     """
 
     # Windows has no SIGHUP; Ctrl+Break raises SIGBREAK there.
@@ -215,6 +216,7 @@ class Terminal:
         self._old_handlers: dict[int, object] = {}
         self._defer = False  # the signal handler records instead of raising
         self._deferred_signal: int | None = None
+        self.hung_up = False
         self.restore_error: str | None = None
         if WINDOWS:
             from . import wincon
@@ -319,7 +321,7 @@ class Terminal:
         return sig
 
     def _restore_mode(self) -> None:
-        if self._saved is None:
+        if self._saved is None or self.hung_up:
             return
         if WINDOWS:
             try:
@@ -358,6 +360,8 @@ class Terminal:
 
     def _install_signal_handlers(self) -> None:
         def exit_cleanly(signum, frame):
+            if signum == getattr(signal, "SIGHUP", None):
+                self._hang_up()
             if self._defer:
                 self._deferred_signal = self._deferred_signal or signum  # exit after setup/cleanup
                 return
@@ -372,6 +376,28 @@ class Terminal:
                     self._old_handlers[sig] = signal.signal(sig, exit_cleanly)
             except (ValueError, OSError):  # not the main thread, or unsupported
                 pass
+
+    def _hang_up(self) -> None:
+        """The terminal hung up. A closing window can keep the pty open without reading it, and
+        then a write, or tcsetattr waiting for output to drain, blocks for good while the audio
+        thread plays on. So send what is still to be written to /dev/null, and don't restore."""
+        if self.hung_up:
+            return
+        self.hung_up = True
+        try:
+            null = os.open(os.devnull, os.O_WRONLY)
+        except OSError:
+            return
+        try:
+            for stream in (sys.stdout, sys.stderr):
+                try:
+                    fd = stream.fileno()
+                    if os.isatty(fd):
+                        os.dup2(null, fd)
+                except (AttributeError, OSError, ValueError):  # replaced or closed stream
+                    pass
+        finally:
+            os.close(null)
 
     def _restore_signal_handlers(self) -> None:
         for sig, handler in self._old_handlers.items():

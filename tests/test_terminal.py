@@ -375,3 +375,37 @@ def test_focus_reporting_is_turned_on_and_off(pty):
         assert "\x1b[?1004h" in written and "\x1b[?1004l" not in "".join(written)
     out = "".join(written)
     assert out.index("\x1b[?1004l") < out.index("\x1b[?1049l")  # undone before leaving the screen
+
+
+_WRITE_FOREVER = """
+import sys, threading, time
+from termhero import term
+term.Input.probe_kitty = lambda self, timeout=0.5: False
+threading.Thread(target=lambda: time.sleep(60), daemon=True).start()  # like the audio thread
+with term.Terminal():
+    while True:
+        sys.stdout.write("x" * 4096)
+        sys.stdout.flush()
+"""
+
+
+def test_hangup_exits_even_when_the_terminal_stops_reading():
+    # A closing window can send SIGHUP but keep the pty open without reading it. Writes,
+    # and restoring raw mode, then block for good, and the song played on with no window.
+    import subprocess
+
+    master, slave = os.openpty()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _WRITE_FOREVER], stdin=slave, stdout=slave, stderr=slave, start_new_session=True
+    )
+    os.close(slave)
+    try:
+        time.sleep(1.5)  # the pty's buffer is full and the child is blocked writing
+        assert proc.poll() is None
+        proc.send_signal(signal.SIGHUP)
+        assert proc.wait(timeout=5) == 128 + signal.SIGHUP
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(master)
