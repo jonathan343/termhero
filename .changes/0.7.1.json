@@ -1,0 +1,20 @@
+{
+  "schema-version": "0.2",
+  "changes": [
+    {
+      "type": "bugfix",
+      "category": "ui",
+      "description": "The first time you finish a song, the results screen celebrates it: it said NEW BEST, but played no fireworks or fanfare."
+    },
+    {
+      "type": "enhancement",
+      "category": "hud",
+      "description": "When star power is ready, the highway shows ENTER \u00b7 STAR POWER for two seconds, so the key is shown where you're looking."
+    },
+    {
+      "type": "bugfix",
+      "category": "terminal",
+      "description": "Closing the terminal window during a song no longer leaves the song playing in the background."
+    }
+  ]
+}

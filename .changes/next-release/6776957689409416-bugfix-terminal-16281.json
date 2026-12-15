@@ -1,5 +1,0 @@
-{
-  "type": "bugfix",
-  "category": "terminal",
-  "description": "Closing the terminal window during a song no longer leaves the song playing in the background"
-}
